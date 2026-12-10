@@ -205,7 +205,7 @@ def build_interactive_item(
             row=row,
         )
     else:  # pragma: no cover - guarded by validator
-        raise ValueError(f"Type de composant inconnu : {ctype}")
+        raise ValueError(f"Unknown component type: {ctype}")
 
     return item, cid, dict(spec)
 
@@ -241,7 +241,7 @@ def build_classic_view(
 def build_thread_close_view(
     thread_id: int,
     owner_id: int,
-    label: str = "Fermer / Archiver le fil",
+    label: str = "Close / Archive Thread",
 ) -> discord.ui.View:
     """Build the persistent close/archive button placed inside created private threads."""
     view = discord.ui.View(timeout=None)
@@ -276,7 +276,7 @@ class DynamicEmbedModal(discord.ui.Modal):
         super().__init__(title=truncate(title, 45))
         self.bot = bot
         self.target_channel_id = target_channel_id
-        self.confirm_message = confirm_message or "✅ Votre formulaire a bien été envoyé."
+        self.confirm_message = confirm_message or "✅ Your form has been submitted."
         self._inputs: list[tuple[str, discord.ui.TextInput[Any]]] = []
 
         for mf in modal_fields[:5]:
@@ -305,10 +305,10 @@ class DynamicEmbedModal(discord.ui.Modal):
             name=f"{interaction.user} (ID: {interaction.user.id})",
             icon_url=interaction.user.display_avatar.url,
         )
-        embed.description = f"**Auteur :** {format_user_searchable(interaction.user)}"
+        embed.description = f"**Author:** {format_user_searchable(interaction.user)}"
 
         for label, field_input in self._inputs:
-            val = field_input.value.strip() if field_input.value else "*Non renseigné*"
+            val = field_input.value.strip() if field_input.value else "*Not provided*"
             embed.add_field(
                 name=truncate(label, 256),
                 value=truncate(val, 1024),
@@ -326,7 +326,7 @@ class DynamicEmbedModal(discord.ui.Modal):
         if not isinstance(channel, discord.abc.Messageable):
             await _safe_ephemeral(
                 interaction,
-                "❌ Impossible d'envoyer le formulaire : salon cible introuvable ou inaccessible.",
+                "❌ Unable to submit form: target channel not found or inaccessible.",
             )
             return
 
@@ -335,14 +335,14 @@ class DynamicEmbedModal(discord.ui.Modal):
         except discord.Forbidden:
             await _safe_ephemeral(
                 interaction,
-                "❌ Permission insuffisante pour poster dans le salon cible.",
+                "❌ Insufficient permission to post in the target channel.",
             )
             return
         except discord.HTTPException as exc:
-            logger.error("Erreur HTTP envoi modal vers %s : %s", self.target_channel_id, exc)
+            logger.error("HTTP error submitting modal to %s: %s", self.target_channel_id, exc)
             await _safe_ephemeral(
                 interaction,
-                "❌ Une erreur Discord est survenue lors de l'envoi du formulaire.",
+                "❌ A Discord error occurred while submitting the form.",
             )
             return
 
@@ -372,7 +372,7 @@ async def _safe_ephemeral(
         else:
             await interaction.response.send_message(**kwargs)
     except discord.HTTPException as exc:
-        logger.warning("Impossible de répondre à l'interaction %s : %s", interaction.id, exc)
+        logger.warning("Failed to respond to interaction %s: %s", interaction.id, exc)
 
 
 # ----------------------------------------------------------------------
@@ -384,7 +384,7 @@ async def _handle_thread_close(bot: WatcherBot, interaction: discord.Interaction
     payload = custom_id[len(EMB_THREAD_CLOSE_PREFIX) :]
     parts = payload.split(":")
     if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
-        await _safe_ephemeral(interaction, "❌ Identifiant de fil invalide.")
+        await _safe_ephemeral(interaction, "❌ Invalid thread identifier.")
         return
 
     thread_id = int(parts[0])
@@ -392,7 +392,7 @@ async def _handle_thread_close(bot: WatcherBot, interaction: discord.Interaction
     channel = interaction.channel
 
     if not isinstance(channel, discord.Thread):
-        await _safe_ephemeral(interaction, "❌ Ce bouton ne peut être utilisé que dans un fil.")
+        await _safe_ephemeral(interaction, "❌ This button can only be used inside a thread.")
         return
 
     is_owner = interaction.user.id == owner_id
@@ -409,15 +409,15 @@ async def _handle_thread_close(bot: WatcherBot, interaction: discord.Interaction
     if not (is_owner or has_manage or user_is_admin):
         await _safe_ephemeral(
             interaction,
-            "⛔ Seul le créateur du fil ou un membre du staff peut fermer ce fil.",
+            "⛔ Only the thread creator or a staff member can close this thread.",
         )
         return
 
-    await _safe_ephemeral(interaction, "🔒 Fil fermé et archivé.")
+    await _safe_ephemeral(interaction, "🔒 Thread closed and archived.")
     await bot.db.delete_embed_active_thread(thread_id)
 
     try:
-        await channel.send(f"🔒 Fil fermé par {interaction.user.mention}.")
+        await channel.send(f"🔒 Thread closed by {interaction.user.mention}.")
     except discord.HTTPException:
         pass
 
@@ -425,45 +425,45 @@ async def _handle_thread_close(bot: WatcherBot, interaction: discord.Interaction
         await channel.edit(
             archived=True,
             locked=True,
-            reason=f"Fermé via bouton par {interaction.user} ({interaction.user.id})",
+            reason=f"Closed via button by {interaction.user} ({interaction.user.id})",
         )
     except discord.Forbidden:
         await _safe_ephemeral(
             interaction,
-            "⚠️ Je n'ai pas la permission d'archiver/verrouiller ce fil (`Manage Threads`).",
+            "⚠️ Missing permission to archive/lock this thread (`Manage Threads`).",
         )
     except discord.HTTPException as exc:
-        logger.warning("Erreur archivage fil %s : %s", thread_id, exc)
+        logger.warning("Failed to archive thread %s: %s", thread_id, exc)
 
 
 async def _handle_toggle_role(interaction: discord.Interaction, cfg: dict[str, Any]) -> None:
     guild = interaction.guild
     member = interaction.user
     if guild is None or not isinstance(member, discord.Member):
-        await _safe_ephemeral(interaction, "❌ Action disponible uniquement sur un serveur.")
+        await _safe_ephemeral(interaction, "❌ This action is only available inside a server.")
         return
 
     role_id = _parse_int(cfg.get("role_id"))
     role = guild.get_role(role_id) if role_id else None
     if role is None:
-        await _safe_ephemeral(interaction, "❌ Ce rôle n'existe plus sur le serveur.")
+        await _safe_ephemeral(interaction, "❌ This role no longer exists on the server.")
         return
 
     try:
         if role in member.roles:
             await member.remove_roles(role, reason="Interactive Embed toggle_role")
-            await _safe_ephemeral(interaction, f"➖ Rôle {role.mention} retiré.")
+            await _safe_ephemeral(interaction, f"➖ Removed role {role.mention}.")
         else:
             await member.add_roles(role, reason="Interactive Embed toggle_role")
-            await _safe_ephemeral(interaction, f"➕ Rôle {role.mention} attribué.")
+            await _safe_ephemeral(interaction, f"➕ Added role {role.mention}.")
     except discord.Forbidden:
         await _safe_ephemeral(
             interaction,
-            "❌ Impossible de modifier ce rôle (hiérarchie des rôles ou permission `Manage Roles` insuffisante).",
+            "❌ Unable to modify this role (role hierarchy or missing `Manage Roles` permission).",
         )
     except discord.HTTPException as exc:
-        logger.error("Erreur HTTP toggle_role %s : %s", role.id, exc)
-        await _safe_ephemeral(interaction, "❌ Erreur Discord lors de la modification du rôle.")
+        logger.error("HTTP error toggle_role %s: %s", role.id, exc)
+        await _safe_ephemeral(interaction, "❌ Discord error while updating the role.")
 
 
 async def _handle_create_thread(
@@ -477,7 +477,7 @@ async def _handle_create_thread(
     guild = interaction.guild
     member = interaction.user
     if guild is None or not isinstance(member, discord.Member) or interaction.message is None:
-        await _safe_ephemeral(interaction, "❌ Action disponible uniquement sur un serveur.")
+        await _safe_ephemeral(interaction, "❌ This action is only available inside a server.")
         return
 
     await interaction.response.defer(ephemeral=True)
@@ -502,7 +502,7 @@ async def _handle_create_thread(
         if thread_obj is not None and not thread_obj.archived:
             await _safe_ephemeral(
                 interaction,
-                f"ℹ️ Vous avez déjà un fil actif ouvert ici : {thread_obj.mention} ({thread_obj.jump_url}).",
+                f"ℹ️ You already have an active thread open here: {thread_obj.mention} ({thread_obj.jump_url}).",
             )
             return
         await bot.db.delete_embed_active_thread(tid)
@@ -529,7 +529,7 @@ async def _handle_create_thread(
     if not isinstance(parent_channel, discord.TextChannel):
         await _safe_ephemeral(
             interaction,
-            "❌ Le salon parent doit être un salon textuel standard pour créer un fil privé.",
+            "❌ The parent channel must be a standard text channel to create a private thread.",
         )
         return
 
@@ -546,18 +546,18 @@ async def _handle_create_thread(
             name=thread_name,
             type=discord.ChannelType.private_thread,
             invitable=False,
-            reason=f"Fil interactif ouvert par {member} ({member.id})",
+            reason=f"Interactive thread opened by {member} ({member.id})",
         )
         await thread.add_user(member)
     except discord.Forbidden:
         await _safe_ephemeral(
             interaction,
-            "❌ Permission insuffisante pour créer un fil privé (`Create Private Threads`).",
+            "❌ Insufficient permission to create a private thread (`Create Private Threads`).",
         )
         return
     except discord.HTTPException as exc:
-        logger.error("Erreur création fil privé : %s", exc)
-        await _safe_ephemeral(interaction, "❌ Erreur Discord lors de la création du fil.")
+        logger.error("Error creating private thread: %s", exc)
+        await _safe_ephemeral(interaction, "❌ Discord error while creating the thread.")
         return
 
     await bot.db.add_embed_active_thread(
@@ -581,7 +581,7 @@ async def _handle_create_thread(
     if isinstance(cfg.get("welcome_embed"), dict):
         welcome_embed = build_embed_from_dict(cfg["welcome_embed"])
 
-    close_label = str(cfg.get("close_button_label") or "Fermer / Archiver le fil")
+    close_label = str(cfg.get("close_button_label") or "Close / Archive Thread")
     close_view = build_thread_close_view(thread.id, member.id, label=close_label)
 
     try:
@@ -592,11 +592,11 @@ async def _handle_create_thread(
             allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False),
         )
     except discord.HTTPException as exc:
-        logger.warning("Impossible d'envoyer le message d'accueil dans le fil %s : %s", thread.id, exc)
+        logger.warning("Failed to send welcome message in thread %s: %s", thread.id, exc)
 
     await _safe_ephemeral(
         interaction,
-        f"✅ Fil privé créé : {thread.mention} ({thread.jump_url}).",
+        f"✅ Private thread created: {thread.mention} ({thread.jump_url}).",
     )
 
 
@@ -604,7 +604,7 @@ async def _handle_role_select(interaction: discord.Interaction, cfg: dict[str, A
     guild = interaction.guild
     member = interaction.user
     if guild is None or not isinstance(member, discord.Member):
-        await _safe_ephemeral(interaction, "❌ Action disponible uniquement sur un serveur.")
+        await _safe_ephemeral(interaction, "❌ This action is only available inside a server.")
         return
 
     selected_values = set((interaction.data or {}).get("values") or [])
@@ -670,14 +670,14 @@ async def _handle_role_select(interaction: discord.Interaction, cfg: dict[str, A
 
     parts: list[str] = []
     if added_mentions:
-        parts.append("➕ **Ajouté(s) :** " + ", ".join(added_mentions))
+        parts.append("➕ **Added:** " + ", ".join(added_mentions))
     if removed_mentions:
-        parts.append("➖ **Retiré(s) :** " + ", ".join(removed_mentions))
+        parts.append("➖ **Removed:** " + ", ".join(removed_mentions))
     if not added_mentions and not removed_mentions and not errors:
-        parts.append("✅ Vos rôles sont déjà à jour.")
+        parts.append("✅ Your roles are already up to date.")
     if errors:
         parts.append(
-            "⚠️ **Permission/hiérarchie insuffisante pour :** " + ", ".join(errors)
+            "⚠️ **Insufficient permission/hierarchy for:** " + ", ".join(errors)
         )
 
     await _safe_ephemeral(interaction, "\n".join(parts))
@@ -698,7 +698,7 @@ async def _handle_info_select(interaction: discord.Interaction, cfg: dict[str, A
             embeds.append(build_embed_from_dict(opt["payload_embed"]))
 
     if not embeds:
-        await _safe_ephemeral(interaction, "❌ Aucune fiche d'information associée à cette sélection.")
+        await _safe_ephemeral(interaction, "❌ No information card is linked to this selection.")
         return
 
     await _safe_ephemeral(interaction, embeds=embeds[:10])
@@ -742,17 +742,17 @@ async def _handle_native_select(
     ctype = str(cfg.get("type", ""))
     action = cfg.get("action")
     selected = _format_native_selection(interaction, ctype)
-    selection_text = "\n".join(f"• {item}" for item in selected) if selected else "*Aucune sélection*"
+    selection_text = "\n".join(f"• {item}" for item in selected) if selected else "*No selection*"
 
     if action == "ephemeral_ack":
         template = cfg.get("confirm_message")
         if isinstance(template, str) and template.strip():
             if "{{selection}}" in template:
-                msg = template.replace("{{selection}}", ", ".join(selected) or "Aucune")
+                msg = template.replace("{{selection}}", ", ".join(selected) or "None")
             else:
                 msg = f"{template}\n{selection_text}"
         else:
-            msg = f"✅ **Sélection enregistrée :**\n{selection_text}"
+            msg = f"✅ **Selection recorded:**\n{selection_text}"
         await _safe_ephemeral(interaction, truncate(msg, 1950))
         return
 
@@ -768,12 +768,12 @@ async def _handle_native_select(
         if not isinstance(channel, discord.abc.Messageable):
             await _safe_ephemeral(
                 interaction,
-                "❌ Salon de log introuvable ou inaccessible.",
+                "❌ Target log channel not found or inaccessible.",
             )
             return
 
         embed = discord.Embed(
-            title="📌 Sélection enregistrée",
+            title="📌 Selection Recorded",
             color=discord.Color.blurple(),
             timestamp=datetime.now(timezone.utc),
         )
@@ -782,8 +782,8 @@ async def _handle_native_select(
             icon_url=interaction.user.display_avatar.url,
         )
         embed.description = (
-            f"**Auteur :** {format_user_searchable(interaction.user)}\n"
-            f"**Éléments sélectionnés ({len(selected)}) :**\n{truncate(selection_text, 3200)}"
+            f"**Author:** {format_user_searchable(interaction.user)}\n"
+            f"**Selected items ({len(selected)}):**\n{truncate(selection_text, 3200)}"
         )
         embed.set_footer(text=f"User ID: {interaction.user.id}")
 
@@ -792,17 +792,17 @@ async def _handle_native_select(
         except discord.Forbidden:
             await _safe_ephemeral(
                 interaction,
-                "❌ Permission insuffisante pour envoyer le log dans le salon cible.",
+                "❌ Insufficient permission to send the log to the target channel.",
             )
             return
         except discord.HTTPException as exc:
-            logger.error("Erreur HTTP log_selection : %s", exc)
-            await _safe_ephemeral(interaction, "❌ Erreur Discord lors de l'envoi du log.")
+            logger.error("HTTP error log_selection: %s", exc)
+            await _safe_ephemeral(interaction, "❌ Discord error while sending the log.")
             return
 
-        confirm = cfg.get("confirm_message") or "✅ Votre sélection a bien été transmise."
+        confirm = cfg.get("confirm_message") or "✅ Your selection has been submitted."
         if isinstance(confirm, str) and "{{selection}}" in confirm:
-            confirm = confirm.replace("{{selection}}", ", ".join(selected) or "Aucune")
+            confirm = confirm.replace("{{selection}}", ", ".join(selected) or "None")
         await _safe_ephemeral(interaction, truncate(str(confirm), 1950))
 
 
@@ -819,7 +819,7 @@ async def handle_embed_interaction(bot: WatcherBot, interaction: discord.Interac
     if custom_id.startswith(EMB_PREVIEW_PREFIX):
         await _safe_ephemeral(
             interaction,
-            "👁️ **Mode aperçu :** les composants interactifs deviendront actifs après publication via `/embed send`.",
+            "👁️ **Preview mode:** interactive components become active after publishing with `/embed send`.",
         )
         return
 
@@ -838,7 +838,7 @@ async def handle_embed_interaction(bot: WatcherBot, interaction: discord.Interac
         if record is None:
             await _safe_ephemeral(
                 interaction,
-                "⚠️ Ce message interactif n'est plus enregistré ou a été remplacé.",
+                "⚠️ This interactive message is no longer registered or has been replaced.",
             )
             return
 
@@ -847,7 +847,7 @@ async def handle_embed_interaction(bot: WatcherBot, interaction: discord.Interac
         if not isinstance(cfg, dict):
             await _safe_ephemeral(
                 interaction,
-                "⚠️ Ce composant n'est plus actif sur ce message.",
+                "⚠️ This component is no longer active on this message.",
             )
             return
 
@@ -861,7 +861,7 @@ async def handle_embed_interaction(bot: WatcherBot, interaction: discord.Interac
             if not has_role:
                 await _safe_ephemeral(
                     interaction,
-                    f"⛔ Accès refusé : le rôle <@&{req_role_id}> est requis pour utiliser ce composant.",
+                    f"⛔ Access denied: the <@&{req_role_id}> role is required to use this component.",
                 )
                 return
 
@@ -879,11 +879,11 @@ async def handle_embed_interaction(bot: WatcherBot, interaction: discord.Interac
             elif action == "modal":
                 target_id = _parse_int(cfg.get("target_channel_id"))
                 if not target_id:
-                    await _safe_ephemeral(interaction, "❌ Salon cible du formulaire invalide.")
+                    await _safe_ephemeral(interaction, "❌ Invalid target channel for this form.")
                     return
                 modal = DynamicEmbedModal(
                     bot=bot,
-                    title=str(cfg.get("title") or "Formulaire"),
+                    title=str(cfg.get("title") or "Form"),
                     target_channel_id=target_id,
                     modal_fields=cfg.get("modal_fields") or [],
                     confirm_message=cfg.get("confirm_message"),
@@ -892,7 +892,7 @@ async def handle_embed_interaction(bot: WatcherBot, interaction: discord.Interac
             elif action == "create_thread":
                 await _handle_create_thread(bot, interaction, custom_id, cfg)
             else:
-                await _safe_ephemeral(interaction, "❌ Action bouton inconnue.")
+                await _safe_ephemeral(interaction, "❌ Unknown button action.")
 
         elif ctype == "select":
             if action == "role_select":
@@ -900,17 +900,17 @@ async def handle_embed_interaction(bot: WatcherBot, interaction: discord.Interac
             elif action == "info_select":
                 await _handle_info_select(interaction, cfg)
             else:
-                await _safe_ephemeral(interaction, "❌ Action de menu inconnue.")
+                await _safe_ephemeral(interaction, "❌ Unknown select menu action.")
 
         elif ctype in {"user_select", "channel_select", "role_select_native", "mentionable_select"}:
             await _handle_native_select(bot, interaction, cfg)
 
         else:
-            await _safe_ephemeral(interaction, "❌ Type de composant inconnu.")
+            await _safe_ephemeral(interaction, "❌ Unknown component type.")
 
     except Exception:
-        logger.exception("Erreur lors du traitement de l'interaction composant %s", custom_id)
+        logger.exception("Error handling component interaction %s", custom_id)
         await _safe_ephemeral(
             interaction,
-            "❌ Une erreur interne est survenue lors du traitement de cette interaction.",
+            "❌ An internal error occurred while processing this interaction.",
         )

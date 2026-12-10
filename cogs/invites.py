@@ -26,7 +26,7 @@ logger = logging.getLogger("watcher.invites")
 
 def _format_duration_delta(joined_at: datetime | None) -> str:
     if joined_at is None:
-        return "Inconnu"
+        return "Unknown"
     delta = datetime.now(timezone.utc) - joined_at
     total_seconds = max(0, int(delta.total_seconds()))
     days, rem = divmod(total_seconds, 86400)
@@ -35,14 +35,14 @@ def _format_duration_delta(joined_at: datetime | None) -> str:
 
     parts: list[str] = []
     if days:
-        parts.append(f"{days}j")
+        parts.append(f"{days}d")
     if hours:
         parts.append(f"{hours}h")
     if minutes:
         parts.append(f"{minutes}m")
     if not parts:
         parts.append(f"{seconds}s")
-    return f"{' '.join(parts)} (arrivé {format_ts(joined_at, 'R')})"
+    return f"{' '.join(parts)} (joined {format_ts(joined_at, 'R')})"
 
 
 class InvitesCog(commands.Cog):
@@ -59,13 +59,13 @@ class InvitesCog(commands.Cog):
             try:
                 channel = await self.bot.fetch_channel(self.bot.config.logs_channel_id)
             except (discord.HTTPException, discord.Forbidden):
-                logger.warning("Impossible de récupérer LOGS_CHANNEL_ID=%s", self.bot.config.logs_channel_id)
+                logger.warning("Unable to fetch LOGS_CHANNEL_ID=%s", self.bot.config.logs_channel_id)
                 return
         if isinstance(channel, discord.abc.Messageable):
             try:
                 await channel.send(embed=embed)
             except (discord.Forbidden, discord.HTTPException) as exc:
-                logger.error("Échec d'envoi du log dans LOGS_CHANNEL_ID : %s", exc)
+                logger.error("Failed to send log to LOGS_CHANNEL_ID: %s", exc)
 
     async def refresh_guild_invites(self, guild: discord.Guild) -> None:
         """Load or refresh invite cache for the given guild."""
@@ -74,10 +74,10 @@ class InvitesCog(commands.Cog):
         try:
             invites = await guild.invites()
         except discord.Forbidden:
-            logger.warning("Permission 'Manage Guild' manquante pour lire les invitations.")
+            logger.warning("Missing 'Manage Guild' permission to read invites.")
             return
         except discord.HTTPException as exc:
-            logger.error("Erreur HTTP lors du chargement des invitations : %s", exc)
+            logger.error("HTTP error while loading invites: %s", exc)
             return
 
         self._invites[guild.id] = {
@@ -103,7 +103,7 @@ class InvitesCog(commands.Cog):
         if guild is not None:
             await self.refresh_guild_invites(guild)
             logger.info(
-                "Cache d'invitations initialisé (%d invitation(s)).",
+                "Invite cache initialized (%d invite(s)).",
                 len(self._invites.get(guild.id, {})),
             )
 
@@ -174,7 +174,7 @@ class InvitesCog(commands.Cog):
         try:
             current_invites = await guild.invites()
         except (discord.Forbidden, discord.HTTPException) as exc:
-            logger.warning("Impossible de comparer les invitations à l'arrivée : %s", exc)
+            logger.warning("Failed to compare invites on member join: %s", exc)
             return resolved
 
         new_cache: dict[str, dict[str, Any]] = {}
@@ -285,7 +285,7 @@ class InvitesCog(commands.Cog):
         await self.bot.db.add_history_event(member.id, "leave")
 
         roles = [role.mention for role in member.roles if role != member.guild.default_role]
-        roles_text = ", ".join(roles) if roles else "Aucun"
+        roles_text = ", ".join(roles) if roles else "None"
         duration_text = _format_duration_delta(member.joined_at)
 
         await self._send_log(build_member_leave_log_embed(member, duration_text, roles_text))
@@ -332,7 +332,7 @@ class InvitesCog(commands.Cog):
                 build_watch_alert_embed(
                     user=user,
                     matches=matches,
-                    context="Changement d'identité détecté sur un membre déjà présent (alerte uniquement).",
+                    context="Identity change detected on an existing member (alert only).",
                 )
             )
 

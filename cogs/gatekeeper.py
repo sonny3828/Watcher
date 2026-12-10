@@ -28,10 +28,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger("watcher.gatekeeper")
 
 _BUTTON_STYLES: dict[str, tuple[str, discord.ButtonStyle, str]] = {
-    "accept": ("Accepter", discord.ButtonStyle.success, "✅"),
-    "kick": ("Refuser / Kick", discord.ButtonStyle.secondary, "👢"),
-    "ban": ("Bannir", discord.ButtonStyle.danger, "🔨"),
-    "osint": ("OSINT / Enquête", discord.ButtonStyle.primary, "🔍"),
+    "accept": ("Accept", discord.ButtonStyle.success, "✅"),
+    "kick": ("Decline / Kick", discord.ButtonStyle.secondary, "👢"),
+    "ban": ("Ban", discord.ButtonStyle.danger, "🔨"),
+    "osint": ("OSINT / Lookup", discord.ButtonStyle.primary, "🔍"),
     "note": ("Note", discord.ButtonStyle.secondary, "📝"),
 }
 
@@ -51,16 +51,16 @@ async def _resolve_user(bot: WatcherBot, guild: discord.Guild | None, user_id: i
 
 
 async def _send_dm_safe(user: discord.abc.User | None, message: str) -> str:
-    """Attempt to send a DM and return a short French status string."""
+    """Attempt to send a DM and return a short English status string."""
     if user is None:
-        return "Non envoyé (utilisateur introuvable)"
+        return "Not sent (user not found)"
     try:
         await user.send(message)
-        return "Envoyé"
+        return "Sent"
     except discord.Forbidden:
-        return "Bloqué (MPs fermés)"
+        return "Blocked (DMs closed)"
     except discord.HTTPException:
-        return "Échec d'envoi"
+        return "Send failed"
 
 
 async def _collect_entry_alerts(
@@ -84,7 +84,7 @@ async def _collect_entry_alerts(
     for m in matches:
         if m["list_type"] == "watchlist":
             force_high_risk = True
-            reason_txt = m.get("reason") or "Aucune raison"
+            reason_txt = m.get("reason") or "No reason provided"
             alerts.append(
                 f"**Watchlist #{m['id']}** (`{m['match_type']}` = `{m['match_value']}`) — {reason_txt}"
             )
@@ -100,7 +100,7 @@ async def _collect_entry_alerts(
             )
             for r in same_avatar[:3]
         ]
-        alerts.append("**Même hash d'avatar que :** " + ", ".join(labels))
+        alerts.append("**Same avatar hash as:** " + ", ".join(labels))
 
     similar_flagged = await bot.db.find_similar_flagged_users(user.name, user.id)
     if similar_flagged:
@@ -110,7 +110,7 @@ async def _collect_entry_alerts(
             f"({r['event_type']}, {int(r['similarity'] * 100)}%)"
             for r in similar_flagged[:3]
         ]
-        alerts.append("**Pseudo proche d'un compte refusé/banni :** " + " ; ".join(labels))
+        alerts.append("**Username similar to declined/banned account:** " + " ; ".join(labels))
 
     return alerts, force_high_risk
 
@@ -184,16 +184,16 @@ async def _refresh_request_message(
         try:
             await msg.edit(embed=embed, view=view)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
-            logger.warning("Impossible de mettre à jour la fiche #%s : %s", request_row["id"], exc)
+            logger.warning("Failed to update gatekeeper card #%s: %s", request_row["id"], exc)
 
 
-class KickReasonModal(discord.ui.Modal, title="Refuser et expulser le membre"):
+class KickReasonModal(discord.ui.Modal, title="Decline and Kick Member"):
     """Modal asking for kick reason before sending DM and kicking."""
 
     reason_input = discord.ui.TextInput(
-        label="Raison du refus / kick",
+        label="Reason for decline / kick",
         style=discord.TextStyle.paragraph,
-        placeholder="Ex : Profil suspect ou non conforme aux critères du serveur.",
+        placeholder="e.g. Suspicious profile or does not meet server requirements.",
         required=True,
         max_length=500,
     )
@@ -208,18 +208,18 @@ class KickReasonModal(discord.ui.Modal, title="Refuser et expulser le membre"):
 
         req = await bot.db.get_request(self.request_id)
         if req is None:
-            await interaction.followup.send("Demande introuvable en base de données.", ephemeral=True)
+            await interaction.followup.send("Request not found in database.", ephemeral=True)
             return
         if req["status"] != "pending":
             await interaction.followup.send(
-                f"Cette demande a déjà été traitée (statut : `{req['status']}`).",
+                f"This request has already been handled (status: `{req['status']}`).",
                 ephemeral=True,
             )
             return
 
         guild = interaction.guild or bot.get_guild(bot.config.guild_id)
         if guild is None:
-            await interaction.followup.send("Serveur introuvable.", ephemeral=True)
+            await interaction.followup.send("Server not found.", ephemeral=True)
             return
 
         reason = self.reason_input.value.strip()
@@ -248,18 +248,18 @@ class KickReasonModal(discord.ui.Modal, title="Refuser et expulser le membre"):
         kick_note = ""
         if member is not None:
             try:
-                await member.kick(reason=f"Refus Gatekeeper par {interaction.user} : {reason}")
+                await member.kick(reason=f"Gatekeeper declined by {interaction.user}: {reason}")
             except discord.Forbidden:
                 await interaction.followup.send(
-                    "Permission insuffisante pour expulser ce membre (vérifiez la hiérarchie des rôles).",
+                    "Insufficient permission to kick this member (check role hierarchy).",
                     ephemeral=True,
                 )
                 return
             except discord.HTTPException as exc:
-                await interaction.followup.send(f"Erreur lors du kick : {exc}", ephemeral=True)
+                await interaction.followup.send(f"Error while kicking member: {exc}", ephemeral=True)
                 return
         else:
-            kick_note = " (membre déjà absent du serveur)"
+            kick_note = " (member already left the server)"
 
         await bot.db.update_request_status(
             self.request_id,
@@ -280,25 +280,25 @@ class KickReasonModal(discord.ui.Modal, title="Refuser et expulser le membre"):
             await _refresh_request_message(bot, updated, interaction_message=interaction.message)
 
         await interaction.followup.send(
-            f"Demande #{self.request_id} refusée{kick_note}. MP : **{dm_status}**.",
+            f"Request #{self.request_id} declined{kick_note}. DM: **{dm_status}**.",
             ephemeral=True,
         )
 
 
-class BanModal(discord.ui.Modal, title="Bannir le membre"):
+class BanModal(discord.ui.Modal, title="Ban Member"):
     """Modal asking for ban duration and reason."""
 
     duration_input = discord.ui.TextInput(
-        label="Durée (1h, 24h, 7d, 30d, ou perm)",
-        placeholder="Ex : 7d ou perm",
+        label="Duration (1h, 24h, 7d, 30d, or perm)",
+        placeholder="e.g. 7d or perm",
         default="perm",
         required=True,
         max_length=20,
     )
     reason_input = discord.ui.TextInput(
-        label="Raison du bannissement",
+        label="Ban reason",
         style=discord.TextStyle.paragraph,
-        placeholder="Ex : Double compte avéré / comportement malveillant.",
+        placeholder="e.g. Confirmed alt account / malicious behavior.",
         required=True,
         max_length=500,
     )
@@ -319,18 +319,18 @@ class BanModal(discord.ui.Modal, title="Bannir le membre"):
 
         req = await bot.db.get_request(self.request_id)
         if req is None:
-            await interaction.followup.send("Demande introuvable en base de données.", ephemeral=True)
+            await interaction.followup.send("Request not found in database.", ephemeral=True)
             return
         if req["status"] != "pending":
             await interaction.followup.send(
-                f"Cette demande a déjà été traitée (statut : `{req['status']}`).",
+                f"This request has already been handled (status: `{req['status']}`).",
                 ephemeral=True,
             )
             return
 
         guild = interaction.guild or bot.get_guild(bot.config.guild_id)
         if guild is None:
-            await interaction.followup.send("Serveur introuvable.", ephemeral=True)
+            await interaction.followup.send("Server not found.", ephemeral=True)
             return
 
         await bot.db.upsert_user_profile(
@@ -355,17 +355,17 @@ class BanModal(discord.ui.Modal, title="Bannir le membre"):
         try:
             await guild.ban(
                 discord.Object(id=user_id),
-                reason=f"Ban Gatekeeper ({duration_label}) par {interaction.user} : {reason}",
+                reason=f"Gatekeeper ban ({duration_label}) by {interaction.user}: {reason}",
                 delete_message_seconds=0,
             )
         except discord.Forbidden:
             await interaction.followup.send(
-                "Permission insuffisante pour bannir cet utilisateur (vérifiez la hiérarchie des rôles).",
+                "Insufficient permission to ban this user (check role hierarchy).",
                 ephemeral=True,
             )
             return
         except discord.HTTPException as exc:
-            await interaction.followup.send(f"Erreur lors du bannissement : {exc}", ephemeral=True)
+            await interaction.followup.send(f"Error while banning user: {exc}", ephemeral=True)
             return
 
         if delta is not None:
@@ -405,18 +405,18 @@ class BanModal(discord.ui.Modal, title="Bannir le membre"):
             )
 
         await interaction.followup.send(
-            f"Utilisateur <@{user_id}> banni (**{duration_label}**). MP : **{dm_status}**.",
+            f"User <@{user_id}> banned (**{duration_label}**). DM: **{dm_status}**.",
             ephemeral=True,
         )
 
 
-class NoteModal(discord.ui.Modal, title="Note admin sur la demande"):
+class NoteModal(discord.ui.Modal, title="Admin Note on Request"):
     """Modal allowing admins to add, edit, or clear a private note on a pending request."""
 
     note_input = discord.ui.TextInput(
-        label="Note privée (laisser vide pour effacer)",
+        label="Private note (leave empty to clear)",
         style=discord.TextStyle.paragraph,
-        placeholder="Ex : En attente de vérification vocale ou confirmation d'un membre.",
+        placeholder="e.g. Waiting for voice verification or confirmation from a member.",
         required=False,
         max_length=500,
     )
@@ -432,7 +432,7 @@ class NoteModal(discord.ui.Modal, title="Note admin sur la demande"):
 
         req = await bot.db.get_request(self.request_id)
         if req is None:
-            await interaction.followup.send("Demande introuvable.", ephemeral=True)
+            await interaction.followup.send("Request not found.", ephemeral=True)
             return
 
         await bot.db.update_request_note(self.request_id, self.note_input.value)
@@ -440,7 +440,7 @@ class NoteModal(discord.ui.Modal, title="Note admin sur la demande"):
         if updated:
             await _refresh_request_message(bot, updated, interaction_message=interaction.message)
 
-        await interaction.followup.send("Note mise à jour sur la fiche.", ephemeral=True)
+        await interaction.followup.send("Note updated on the request card.", ephemeral=True)
 
 
 class GatekeeperButton(
@@ -486,7 +486,7 @@ class GatekeeperButton(
         if is_admin(interaction.user, bot.config.admin_role_id, bot.config.admin_user_ids):
             return True
         await interaction.response.send_message(
-            "Accès refusé : vous devez être administrateur pour utiliser ces contrôles.",
+            "Access denied: administrator permissions are required to use these controls.",
             ephemeral=True,
         )
         return False
@@ -498,7 +498,7 @@ class GatekeeperButton(
             osint_cog: OSINTCog | None = bot.get_cog("OSINTCog")  # type: ignore[assignment]
             if osint_cog is None:
                 await interaction.response.send_message(
-                    "Module OSINT indisponible.", ephemeral=True
+                    "OSINT module unavailable.", ephemeral=True
                 )
                 return
             await osint_cog.run_osint_report(interaction, self.target_id)
@@ -507,7 +507,7 @@ class GatekeeperButton(
         req = await bot.db.get_request(self.target_id)
         if req is None:
             await interaction.response.send_message(
-                "Demande introuvable en base de données.", ephemeral=True
+                "Request not found in database.", ephemeral=True
             )
             return
 
@@ -519,7 +519,7 @@ class GatekeeperButton(
 
         if req["status"] != "pending":
             await interaction.response.send_message(
-                f"Cette demande a déjà été clôturée (`{req['status']}`).",
+                f"This request has already been closed (`{req['status']}`).",
                 ephemeral=True,
             )
             return
@@ -545,7 +545,7 @@ class GatekeeperButton(
 
         guild = interaction.guild or bot.get_guild(bot.config.guild_id)
         if guild is None:
-            await interaction.followup.send("Serveur introuvable.", ephemeral=True)
+            await interaction.followup.send("Server not found.", ephemeral=True)
             return
 
         user_id = req["user_id"]
@@ -566,7 +566,7 @@ class GatekeeperButton(
             if updated:
                 await _refresh_request_message(bot, updated, interaction_message=interaction.message)
             await interaction.followup.send(
-                "Ce membre a quitté le serveur avant d'être validé.",
+                "This member left the server before being approved.",
                 ephemeral=True,
             )
             return
@@ -574,22 +574,22 @@ class GatekeeperButton(
         role = guild.get_role(bot.config.member_role_id)
         if role is None:
             await interaction.followup.send(
-                f"Rôle membre introuvable (`MEMBER_ROLE_ID={bot.config.member_role_id}`).",
+                f"Member role not found (`MEMBER_ROLE_ID={bot.config.member_role_id}`).",
                 ephemeral=True,
             )
             return
 
         try:
-            await member.add_roles(role, reason=f"Validé par {interaction.user}")
+            await member.add_roles(role, reason=f"Approved by {interaction.user}")
         except discord.Forbidden:
             await interaction.followup.send(
-                "Permission insuffisante pour attribuer le rôle membre (vérifiez la position du rôle du bot).",
+                "Insufficient permission to assign the member role (check the bot's role position).",
                 ephemeral=True,
             )
             return
         except discord.HTTPException as exc:
             await interaction.followup.send(
-                f"Erreur lors de l'attribution du rôle : {exc}", ephemeral=True
+                f"Error while assigning role: {exc}", ephemeral=True
             )
             return
 
@@ -622,7 +622,7 @@ class GatekeeperButton(
             await _refresh_request_message(bot, updated, interaction_message=interaction.message)
 
         await interaction.followup.send(
-            f"{member.mention} a été accepté et a reçu le rôle {role.mention}. MP : **{dm_status}**.",
+            f"{member.mention} has been accepted and granted {role.mention}. DM: **{dm_status}**.",
             ephemeral=True,
         )
 
@@ -657,7 +657,7 @@ class GatekeeperCog(commands.Cog):
             try:
                 await channel.send(embed=embed)
             except (discord.Forbidden, discord.HTTPException) as exc:
-                logger.error("Impossible d'envoyer le log gatekeeper : %s", exc)
+                logger.error("Failed to send gatekeeper log: %s", exc)
 
     @commands.Cog.listener("on_member_join_resolved")
     async def on_member_join_resolved(
@@ -700,10 +700,10 @@ class GatekeeperCog(commands.Cog):
                 try:
                     await member.guild.ban(
                         member,
-                        reason=f"Blacklist auto-ban : {combined_reason}",
+                        reason=f"Blacklist auto-ban: {combined_reason}",
                         delete_message_seconds=0,
                     )
-                    action_taken = "Ban permanent automatique"
+                    action_taken = "Automatic permanent ban"
                     await self.bot.db.add_history_event(
                         member.id,
                         "banned",
@@ -711,8 +711,8 @@ class GatekeeperCog(commands.Cog):
                         duration="Permanent",
                     )
                 except (discord.Forbidden, discord.HTTPException) as exc:
-                    action_taken = f"Échec du ban auto ({exc})"
-                    logger.error("Échec blacklist auto-ban pour %s : %s", member.id, exc)
+                    action_taken = f"Auto-ban failed ({exc})"
+                    logger.error("Blacklist auto-ban failed for %s: %s", member.id, exc)
             else:
                 dm_status = await _send_dm_safe(
                     member,
@@ -720,22 +720,22 @@ class GatekeeperCog(commands.Cog):
                     f"**Reason:** {combined_reason}",
                 )
                 try:
-                    await member.kick(reason=f"Blacklist auto-kick : {combined_reason}")
-                    action_taken = "Kick automatique"
+                    await member.kick(reason=f"Blacklist auto-kick: {combined_reason}")
+                    action_taken = "Automatic kick"
                     await self.bot.db.add_history_event(
                         member.id,
                         "kicked",
                         reason=f"[Blacklist] {combined_reason}",
                     )
                 except (discord.Forbidden, discord.HTTPException) as exc:
-                    action_taken = f"Échec du kick auto ({exc})"
-                    logger.error("Échec blacklist auto-kick pour %s : %s", member.id, exc)
+                    action_taken = f"Auto-kick failed ({exc})"
+                    logger.error("Blacklist auto-kick failed for %s: %s", member.id, exc)
 
             await self._send_log(
                 build_watch_alert_embed(
                     user=member,
                     matches=blacklist_matches,
-                    context="Arrivée sur le serveur (sanction automatique appliquée).",
+                    context="Joined the server (automatic action applied).",
                     action_taken=action_taken,
                     dm_status=dm_status,
                 )
@@ -748,7 +748,7 @@ class GatekeeperCog(commands.Cog):
                 channel = await self.bot.fetch_channel(self.bot.config.gatekeeper_channel_id)
             except (discord.Forbidden, discord.HTTPException):
                 logger.error(
-                    "Impossible d'accéder à GATEKEEPER_CHANNEL_ID=%s",
+                    "Unable to access GATEKEEPER_CHANNEL_ID=%s",
                     self.bot.config.gatekeeper_channel_id,
                 )
                 return
@@ -766,9 +766,9 @@ class GatekeeperCog(commands.Cog):
             self.bot, member, member.guild, avatar_hash
         )
         if force_high_risk:
-            risk_level = "Élevé"
-            if "Alerte Watchlist / Alt-Check" not in risk_reasons:
-                risk_reasons.append("Alerte Watchlist / Alt-Check")
+            risk_level = "High"
+            if "Watchlist / Alt-Check alert" not in risk_reasons:
+                risk_reasons.append("Watchlist / Alt-Check alert")
 
         inviter_label = (
             await resolve_user_label(self.bot, inviter_id, member.guild) if inviter_id else None
@@ -803,7 +803,7 @@ class GatekeeperCog(commands.Cog):
             message = await channel.send(embed=embed, view=view)
             await self.bot.db.set_request_message_id(request_id, message.id)
         except (discord.Forbidden, discord.HTTPException) as exc:
-            logger.error("Impossible de poster la fiche #%s : %s", request_id, exc)
+            logger.error("Failed to post gatekeeper card #%s: %s", request_id, exc)
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member) -> None:

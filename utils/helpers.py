@@ -13,24 +13,24 @@ _DURATION_RE = re.compile(r"^\s*(\d+)\s*([mhdw])\s*$", re.IGNORECASE)
 
 _UNIT_MAP: dict[str, tuple[str, int]] = {
     "m": ("minute", 60),
-    "h": ("heure", 3600),
-    "d": ("jour", 86400),
-    "w": ("semaine", 604800),
+    "h": ("hour", 3600),
+    "d": ("day", 86400),
+    "w": ("week", 604800),
 }
 
 _FLAG_LABELS: dict[str, str] = {
-    "staff": "Staff Discord",
-    "partner": "Partenaire",
+    "staff": "Discord Staff",
+    "partner": "Partner",
     "hypesquad": "HypeSquad Events",
-    "bug_hunter": "Bug Hunter (Niv. 1)",
-    "bug_hunter_level_2": "Bug Hunter (Niv. 2)",
+    "bug_hunter": "Bug Hunter (Lvl 1)",
+    "bug_hunter_level_2": "Bug Hunter (Lvl 2)",
     "hypesquad_bravery": "Bravery",
     "hypesquad_brilliance": "Brilliance",
     "hypesquad_balance": "Balance",
     "early_supporter": "Early Supporter",
-    "verified_bot_developer": "Développeur Bot Vérifié",
-    "early_verified_bot_developer": "Développeur Bot Vérifié (Early)",
-    "discord_certified_moderator": "Modérateur Certifié",
+    "verified_bot_developer": "Verified Bot Developer",
+    "early_verified_bot_developer": "Early Verified Bot Developer",
+    "discord_certified_moderator": "Discord Certified Moderator",
     "active_developer": "Active Developer",
 }
 
@@ -61,7 +61,7 @@ def admin_only_check() -> Any:
             return False
         if is_admin(interaction.user, config.admin_role_id, config.admin_user_ids):
             return True
-        raise app_commands.CheckFailure("Accès refusé : permission administrateur requise.")
+        raise app_commands.CheckFailure("Access denied: administrator permission required.")
 
     return app_commands.check(predicate)
 
@@ -75,26 +75,26 @@ def parse_duration(raw: str) -> tuple[timedelta | None, str]:
     match = _DURATION_RE.match(cleaned)
     if not match:
         raise ValueError(
-            "Durée invalide. Exemples acceptés : `1h`, `24h`, `7d`, `30d`, `perm`."
+            "Invalid duration. Accepted examples: `1h`, `24h`, `7d`, `30d`, `perm`."
         )
 
     amount = int(match.group(1))
     unit = match.group(2).lower()
     if amount <= 0:
-        raise ValueError("La durée doit être supérieure à 0.")
+        raise ValueError("Duration must be greater than 0.")
 
     unit_name, multiplier = _UNIT_MAP[unit]
     total_seconds = amount * multiplier
     # Discord/reasonable cap: 10 years
     if total_seconds > 10 * 365 * 86400:
-        raise ValueError("La durée est trop longue (utilisez `perm` pour un ban permanent).")
+        raise ValueError("Duration is too long (use `perm` for a permanent ban).")
 
     plural = "s" if amount > 1 else ""
     return timedelta(seconds=total_seconds), f"{amount} {unit_name}{plural}"
 
 
 def format_public_flags(flags: discord.PublicUserFlags) -> list[str]:
-    """Return human-readable French labels for active public Discord flags."""
+    """Return human-readable English labels for active public Discord flags."""
     active: list[str] = []
     for attr, label in _FLAG_LABELS.items():
         if getattr(flags, attr, False):
@@ -116,7 +116,7 @@ def calculate_risk(
     history_summary: dict[str, int],
     inviter_flagged: int,
 ) -> tuple[str, list[str]]:
-    """Compute Alt-Check risk level ('Faible', 'Modéré', 'Élevé') and reasons."""
+    """Compute Alt-Check risk level ('Low', 'Moderate', 'High') and reasons."""
     score = 0
     reasons: list[str] = []
 
@@ -124,36 +124,36 @@ def calculate_risk(
     age = now - user.created_at
     if age < timedelta(days=7):
         score += 3
-        reasons.append("Compte < 7 jours")
+        reasons.append("Account < 7 days")
     elif age < timedelta(days=30):
         score += 1
-        reasons.append("Compte < 30 jours")
+        reasons.append("Account < 30 days")
 
     if user.avatar is None:
         score += 1
-        reasons.append("Avatar par défaut")
+        reasons.append("Default avatar")
 
     flags = format_public_flags(user.public_flags)
     if not flags:
         score += 1
-        reasons.append("Aucun badge")
+        reasons.append("No badges")
 
     kicks = history_summary.get("kicks", 0)
     bans = history_summary.get("bans", 0)
     if kicks > 0 or bans > 0:
         score += 3
-        reasons.append(f"Antécédent ({kicks} kick, {bans} ban)")
+        reasons.append(f"Prior record ({kicks} kick, {bans} ban)")
 
     if inviter_flagged > 0:
         score += 2
-        reasons.append(f"Inviteur lié à {inviter_flagged} compte(s) refusé(s)/banni(s)")
+        reasons.append(f"Inviter linked to {inviter_flagged} declined/banned account(s)")
 
     if score >= 4:
-        level = "Élevé"
+        level = "High"
     elif score >= 2:
-        level = "Modéré"
+        level = "Moderate"
     else:
-        level = "Faible"
+        level = "Low"
 
     return level, reasons
 
@@ -188,7 +188,7 @@ def format_user_searchable(
     gname = getattr(user, "global_name", None) if user is not None else fallback_global_name
 
     if uid is None:
-        return uname or "Inconnu"
+        return uname or "Unknown"
 
     if uname:
         if gname and gname.strip() and gname != uname:
@@ -204,7 +204,7 @@ async def resolve_user_label(
 ) -> str:
     """Resolve a searchable user label from guild cache, bot cache, SQLite, or Discord API."""
     if not user_id:
-        return "Inconnu"
+        return "Unknown"
 
     user: discord.abc.User | None = guild.get_member(user_id) if guild is not None else None
     if user is None:

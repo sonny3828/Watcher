@@ -126,18 +126,18 @@ _PASSIVE_PLATFORMS: tuple[PlatformSpec, ...] = (
 )
 
 _EVENT_LABELS = {
-    "join": "📥 Arrivée",
-    "leave": "📤 Départ",
-    "accepted": "✅ Accepté",
-    "kicked": "👢 Refusé (Kick)",
-    "banned": "🔨 Banni",
-    "unbanned": "🔓 Débanni",
+    "join": "📥 Join",
+    "leave": "📤 Leave",
+    "accepted": "✅ Accepted",
+    "kicked": "👢 Declined (Kick)",
+    "banned": "🔨 Banned",
+    "unbanned": "🔓 Unbanned",
 }
 
 _CHANGE_LABELS = {
     "username": "Username",
-    "global_name": "Nom global",
-    "nick": "Pseudo serveur",
+    "global_name": "Display Name",
+    "nick": "Server Nickname",
     "avatar": "Avatar",
 }
 
@@ -150,7 +150,7 @@ class OSINTExportView(discord.ui.View):
         self.dossier_text = dossier_text
         self.filename = filename
 
-    @discord.ui.button(label="Exporter (.txt)", style=discord.ButtonStyle.secondary, emoji="📄")
+    @discord.ui.button(label="Export (.txt)", style=discord.ButtonStyle.secondary, emoji="📄")
     async def export_txt(
         self,
         interaction: discord.Interaction,
@@ -159,7 +159,7 @@ class OSINTExportView(discord.ui.View):
         bot: WatcherBot = interaction.client  # type: ignore[assignment]
         if not is_admin(interaction.user, bot.config.admin_role_id, bot.config.admin_user_ids):
             await interaction.response.send_message(
-                "Accès refusé : permission administrateur requise.",
+                "Access denied: administrator permission required.",
                 ephemeral=True,
             )
             return
@@ -167,7 +167,7 @@ class OSINTExportView(discord.ui.View):
         payload = io.BytesIO(self.dossier_text.encode("utf-8"))
         file = discord.File(payload, filename=self.filename)
         await interaction.response.send_message(
-            f"Export généré : `{self.filename}`",
+            f"Export generated: `{self.filename}`",
             file=file,
             ephemeral=True,
         )
@@ -197,9 +197,9 @@ async def _probe_github_api(session: aiohttp.ClientSession, handle: str) -> str 
             if repos is not None:
                 parts.append(f"{repos} repo(s)")
             if data.get("created_at"):
-                parts.append(f"créé en {str(data['created_at'])[:4]}")
+                parts.append(f"created in {str(data['created_at'])[:4]}")
             if data.get("bio"):
-                parts.append(f"« {truncate(str(data['bio']).replace(chr(10), ' '), 60)} »")
+                parts.append(f'"{truncate(str(data["bio"]).replace(chr(10), " "), 60)}"')
             details = f" ({' · '.join(parts)})" if parts else ""
             return f"• [GitHub](https://github.com/{handle}){details}"
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
@@ -215,7 +215,7 @@ async def _probe_reddit_api(session: aiohttp.ClientSession, handle: str) -> str 
             if resp.status == 404:
                 return None
             if resp.status in (401, 403, 429):
-                return f"• [Reddit](https://www.reddit.com/user/{handle}) *(⚠️ accès limité, à vérifier)*"
+                return f"• [Reddit](https://www.reddit.com/user/{handle}) *(⚠️ limited access, verify manually)*"
             if resp.status != 200:
                 return None
             payload = await resp.json(content_type=None)
@@ -223,7 +223,7 @@ async def _probe_reddit_api(session: aiohttp.ClientSession, handle: str) -> str 
                 return None
             data = payload.get("data", {})
             if data.get("is_suspended"):
-                return f"• [Reddit](https://www.reddit.com/user/{handle}) *(compte suspendu)*"
+                return f"• [Reddit](https://www.reddit.com/user/{handle}) *(suspended account)*"
             karma = data.get("total_karma")
             created_utc = data.get("created_utc")
             meta: list[str] = []
@@ -231,7 +231,7 @@ async def _probe_reddit_api(session: aiohttp.ClientSession, handle: str) -> str 
                 meta.append(f"{karma} karma")
             if created_utc:
                 year = datetime.fromtimestamp(float(created_utc), tz=timezone.utc).year
-                meta.append(f"créé en {year}")
+                meta.append(f"created in {year}")
             details = f" ({' · '.join(meta)})" if meta else ""
             return f"• [Reddit](https://www.reddit.com/user/{handle}){details}"
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
@@ -252,7 +252,7 @@ async def _probe_mojang_api(session: aiohttp.ClientSession, handle: str) -> str 
             if not isinstance(data, dict) or not data.get("id"):
                 return None
             mc_name = data.get("name", handle)
-            return f"• [Minecraft / NameMC](https://namemc.com/profile/{mc_name}) (pseudo `{mc_name}`)"
+            return f"• [Minecraft / NameMC](https://namemc.com/profile/{mc_name}) (username `{mc_name}`)"
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         return None
 
@@ -356,7 +356,7 @@ class OSINTCog(commands.Cog):
         guild: discord.Guild | None,
     ) -> str:
         if not history:
-            return "Aucun événement enregistré."
+            return "No events recorded."
 
         lines: list[str] = []
         for row in history[:10]:
@@ -367,35 +367,35 @@ class OSINTCog(commands.Cog):
                 inv_part = f"invite `{row['invite_code']}`"
                 if row.get("inviter_id"):
                     inv_label = await resolve_user_label(self.bot, row["inviter_id"], guild)
-                    inv_part += f" par {inv_label}"
+                    inv_part += f" by {inv_label}"
                 details.append(inv_part)
             if row.get("actor_id"):
                 actor_label = await resolve_user_label(self.bot, row["actor_id"], guild)
-                details.append(f"par {actor_label}")
+                details.append(f"by {actor_label}")
             if row.get("duration"):
-                details.append(f"durée: {row['duration']}")
+                details.append(f"duration: {row['duration']}")
             if row.get("reason"):
-                details.append(f"raison: {truncate(row['reason'], 70)}")
+                details.append(f"reason: {truncate(row['reason'], 70)}")
             extra = f" — {' | '.join(details)}" if details else ""
             lines.append(f"• {label} ({ts}){extra}")
 
         if len(history) > 10:
-            lines.append(f"*… et {len(history) - 10} autre(s) événement(s).*")
+            lines.append(f"*… and {len(history) - 10} more event(s).*")
         return truncate("\n".join(lines), 1000)
 
     def _format_profile_changes(self, changes: list[dict[str, Any]]) -> str:
         if not changes:
-            return "Aucun changement enregistré."
+            return "No changes recorded."
 
         lines: list[str] = []
         for row in changes[:8]:
             label = _CHANGE_LABELS.get(row["field"], row["field"])
-            old_val = row.get("old_value") or "Aucun"
-            new_val = row.get("new_value") or "Aucun"
+            old_val = row.get("old_value") or "None"
+            new_val = row.get("new_value") or "None"
             ts = format_ts(row["created_at"], "R")
-            lines.append(f"• **{label}** ({ts}) : {truncate(old_val, 35)} → {truncate(new_val, 35)}")
+            lines.append(f"• **{label}** ({ts}): {truncate(old_val, 35)} → {truncate(new_val, 35)}")
         if len(changes) > 8:
-            lines.append(f"*… et {len(changes) - 8} autre(s) changement(s).*")
+            lines.append(f"*… and {len(changes) - 8} more change(s).*")
         return truncate("\n".join(lines), 950)
 
     def _build_txt_dossier(
@@ -423,66 +423,66 @@ class OSINTCog(commands.Cog):
         created_str = user.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
         lines = [
             "============================================================",
-            f"DOSSIER OSINT WATCHER — {user.name} (ID: {user.id})",
-            f"Généré le : {now_str}",
+            f"WATCHER OSINT REPORT — {user.name} (ID: {user.id})",
+            f"Generated at: {now_str}",
             "============================================================",
             "",
-            "[1] PROFIL DISCORD",
+            "[1] DISCORD PROFILE",
             f"Username         : {user.name}",
-            f"Global Name      : {global_name or 'Aucun'}",
+            f"Global Name      : {global_name or 'None'}",
             f"ID               : {user.id}",
-            f"Créé le          : {created_str} ({age_days} jours)",
+            f"Created at       : {created_str} ({age_days} days)",
             f"Badges           : {badges_str}",
-            f"Nitro/Cosmétique : {nitro_str}",
-            f"Homoglyphes      : {homoglyph_str}",
-            f"Couleur accent   : {accent_str}",
-            f"Avatar Hash      : {avatar_hash or 'Défaut Discord'}",
+            f"Nitro/Cosmetics  : {nitro_str}",
+            f"Homoglyphs       : {homoglyph_str}",
+            f"Accent color     : {accent_str}",
+            f"Avatar Hash      : {avatar_hash or 'Discord Default'}",
             f"Avatar URL       : {full_avatar_url}",
-            f"Bannière URL     : {banner_url or 'Aucune'}",
-            f"Serveurs communs : {mutual_str}",
+            f"Banner URL       : {banner_url or 'None'}",
+            f"Mutual servers   : {mutual_str}",
             "",
-            "[2] CORRÉLATION & WATCHLIST / BLACKLIST",
+            "[2] CORRELATION & WATCHLIST / BLACKLIST",
         ]
         if watch_matches:
             for m in watch_matches:
                 lines.append(
                     f"- [{m['list_type'].upper()}] #{m['id']} ({m['match_type']}={m['match_value']}, "
-                    f"action={m['action']}) — {m.get('reason') or 'Aucune raison'}"
+                    f"action={m['action']}) — {m.get('reason') or 'No reason provided'}"
                 )
         else:
-            lines.append("- Aucune correspondance Watchlist/Blacklist.")
+            lines.append("- No Watchlist/Blacklist matches.")
 
         if same_avatar_users:
             for r in same_avatar_users:
                 lines.append(
-                    f"- Même avatar hash que : {r.get('username')} (ID: {r['user_id']})"
+                    f"- Same avatar hash as: {r.get('username')} (ID: {r['user_id']})"
                 )
         else:
-            lines.append("- Aucun autre compte connu avec le même avatar.")
+            lines.append("- No other known account with the same avatar.")
 
         if similar_flagged:
             for r in similar_flagged:
                 lines.append(
-                    f"- Pseudo similaire à compte sanctionné : {r.get('username')} "
+                    f"- Username similar to sanctioned account: {r.get('username')} "
                     f"(ID: {r['user_id']}, {r['event_type']}, {int(r['similarity'] * 100)}%)"
                 )
         else:
-            lines.append("- Aucun pseudo proche parmi les comptes refusés/bannis.")
+            lines.append("- No similar username among declined/banned accounts.")
 
-        lines.extend(["", "[3] CHANGEMENTS D'IDENTITÉ (SQLITE)"])
+        lines.extend(["", "[3] IDENTITY CHANGES (SQLITE)"])
         if profile_changes:
             for ch in profile_changes:
                 ts_str = datetime.fromtimestamp(ch["created_at"], tz=timezone.utc).strftime(
                     "%Y-%m-%d %H:%M:%S UTC"
                 )
                 lines.append(
-                    f"- [{ts_str}] {ch['field']} : {ch.get('old_value') or 'Aucun'} -> "
-                    f"{ch.get('new_value') or 'Aucun'}"
+                    f"- [{ts_str}] {ch['field']}: {ch.get('old_value') or 'None'} -> "
+                    f"{ch.get('new_value') or 'None'}"
                 )
         else:
-            lines.append("- Aucun changement enregistré.")
+            lines.append("- No changes recorded.")
 
-        lines.extend(["", "[4] HISTORIQUE INTERNE (SQLITE)"])
+        lines.extend(["", "[4] INTERNAL HISTORY (SQLITE)"])
         if history:
             for row in history:
                 ts_str = datetime.fromtimestamp(row["created_at"], tz=timezone.utc).strftime(
@@ -494,9 +494,9 @@ class OSINTCog(commands.Cog):
                     f"duration={row.get('duration')} | reason={row.get('reason')}"
                 )
         else:
-            lines.append("- Aucun événement enregistré.")
+            lines.append("- No events recorded.")
 
-        lines.extend(["", "[5] OSINT EXTERNE & PIVOTS"])
+        lines.extend(["", "[5] EXTERNAL OSINT & PIVOTS"])
         if user.avatar is not None:
             enc = quote_plus(full_avatar_url)
             lines.extend(
@@ -508,13 +508,13 @@ class OSINTCog(commands.Cog):
                 ]
             )
         for scan in handle_scans:
-            lines.append(f"\nPseudo testé : {scan['handle']}")
+            lines.append(f"\nHandle checked: {scan['handle']}")
             for hit in scan["rich_hits"]:
                 lines.append(f"  {hit}")
             for link in scan["found_links"]:
-                lines.append(f"  [TROUVÉ] {link}")
+                lines.append(f"  [FOUND] {link}")
             for link in scan["potential_links"]:
-                lines.append(f"  [POTENTIEL] {link}")
+                lines.append(f"  [POTENTIAL] {link}")
 
         lines.extend(
             [
@@ -573,13 +573,13 @@ class OSINTCog(commands.Cog):
             user = await self.bot.fetch_user(user_id)
         except discord.NotFound:
             await interaction.followup.send(
-                f"Utilisateur introuvable sur Discord (`{user_id}`).",
+                f"User not found on Discord (`{user_id}`).",
                 ephemeral=True,
             )
             return
         except discord.HTTPException as exc:
             await interaction.followup.send(
-                f"Impossible de récupérer le profil Discord : {exc}",
+                f"Unable to fetch Discord profile: {exc}",
                 ephemeral=True,
             )
             return
@@ -632,40 +632,40 @@ class OSINTCog(commands.Cog):
         # --- Embed 1: Discord Profile & Internal Correlation ---
         full_avatar_url = user.display_avatar.with_size(1024).url
         badges = format_public_flags(user.public_flags)
-        badges_str = ", ".join(badges) if badges else "Aucun"
-        accent_str = f"`#{user.accent_color.value:06X}`" if user.accent_color else "Aucune"
+        badges_str = ", ".join(badges) if badges else "None"
+        accent_str = f"`#{user.accent_color.value:06X}`" if user.accent_color else "None"
         banner_str = (
-            f"[Voir la bannière]({user.banner.with_size(1024).url})"
+            f"[View Banner]({user.banner.with_size(1024).url})"
             if user.banner
-            else "Aucune"
+            else "None"
         )
         age_days = max(0, (datetime.now(timezone.utc) - user.created_at).days)
 
         nitro_signals: list[str] = []
         if user.avatar and user.avatar.is_animated():
-            nitro_signals.append("Avatar animé")
+            nitro_signals.append("Animated avatar")
         if user.banner:
-            nitro_signals.append("Bannière")
+            nitro_signals.append("Banner")
         if getattr(user, "avatar_decoration_data", None) or getattr(user, "avatar_decoration", None):
-            nitro_signals.append("Décoration d'avatar")
-        nitro_str = ", ".join(nitro_signals) if nitro_signals else "Aucun indice visible"
+            nitro_signals.append("Avatar decoration")
+        nitro_str = ", ".join(nitro_signals) if nitro_signals else "No visible indicators"
 
         homoglyph_alerts: list[str] = []
         if has_suspicious_homoglyphs(user.name):
             homoglyph_alerts.append("username")
         if has_suspicious_homoglyphs(global_name):
-            homoglyph_alerts.append("nom global")
+            homoglyph_alerts.append("global name")
         homoglyph_str = (
-            f"⚠️ Mixte Latin/Cyrillique-Grec détecté ({', '.join(homoglyph_alerts)})"
+            f"⚠️ Mixed Latin/Cyrillic-Greek detected ({', '.join(homoglyph_alerts)})"
             if homoglyph_alerts
-            else "RAS"
+            else "Clear"
         )
 
         mutual_guilds = [g.name for g in self.bot.guilds if g.get_member(user.id) is not None]
-        mutual_str = ", ".join(mutual_guilds) if mutual_guilds else "Aucun (en commun avec le bot)"
+        mutual_str = ", ".join(mutual_guilds) if mutual_guilds else "None (shared with bot)"
 
         embed_discord = discord.Embed(
-            title=f"🔍 Rapport OSINT (1/2) — {user.name}",
+            title=f"🔍 OSINT Report (1/2) — {user.name}",
             color=user.accent_color or COLOR_INFO,
             timestamp=datetime.now(timezone.utc),
         )
@@ -673,18 +673,18 @@ class OSINTCog(commands.Cog):
         if user.banner:
             embed_discord.set_image(url=user.banner.with_size(1024).url)
 
-        avatar_hash_str = f"`{avatar_hash}`" if avatar_hash else "Défaut Discord"
+        avatar_hash_str = f"`{avatar_hash}`" if avatar_hash else "Discord Default"
         embed_discord.add_field(
-            name="Profil Discord",
+            name="Discord Profile",
             value=(
-                f"**Identité :** {format_user_searchable(user)}\n"
-                f"**Créé le :** {format_ts(user.created_at, 'F')} ({format_ts(user.created_at, 'R')} · {age_days} j)\n"
-                f"**Badges :** {badges_str}\n"
-                f"**Nitro / Cosmétiques :** {nitro_str}\n"
-                f"**Homoglyphes :** {homoglyph_str}\n"
-                f"**Couleur d'accent :** {accent_str} · **Bannière :** {banner_str}\n"
-                f"**Avatar HD :** [Pleine résolution]({full_avatar_url}) (hash : {avatar_hash_str})\n"
-                f"**Serveurs communs (bot) :** {truncate(mutual_str, 220)}"
+                f"**Identity:** {format_user_searchable(user)}\n"
+                f"**Created:** {format_ts(user.created_at, 'F')} ({format_ts(user.created_at, 'R')} · {age_days}d)\n"
+                f"**Badges:** {badges_str}\n"
+                f"**Nitro / Cosmetics:** {nitro_str}\n"
+                f"**Homoglyphs:** {homoglyph_str}\n"
+                f"**Accent Color:** {accent_str} · **Banner:** {banner_str}\n"
+                f"**HD Avatar:** [Full Resolution]({full_avatar_url}) (hash: {avatar_hash_str})\n"
+                f"**Mutual Servers (bot):** {truncate(mutual_str, 220)}"
             ),
             inline=False,
         )
@@ -696,7 +696,7 @@ class OSINTCog(commands.Cog):
                 f"[{m['list_type'].upper()} #{m['id']}] `{m['match_type']}`=`{m['match_value']}`"
                 for m in watch_matches[:4]
             ]
-            corr_lines.append("🚨 **Watchlist / Blacklist :** " + ", ".join(watch_parts))
+            corr_lines.append("🚨 **Watchlist / Blacklist:** " + ", ".join(watch_parts))
 
         if same_avatar_users:
             matched_avatars = [
@@ -707,9 +707,9 @@ class OSINTCog(commands.Cog):
                 )
                 for row in same_avatar_users[:5]
             ]
-            corr_lines.append("⚠️ **Même hash d'avatar que :** " + ", ".join(matched_avatars))
+            corr_lines.append("⚠️ **Same avatar hash as:** " + ", ".join(matched_avatars))
         else:
-            corr_lines.append("• Aucun autre compte connu avec le même avatar.")
+            corr_lines.append("• No other known account with the same avatar.")
 
         if similar_flagged:
             sim_parts = [
@@ -717,32 +717,32 @@ class OSINTCog(commands.Cog):
                 f"({r['event_type']}, {int(r['similarity'] * 100)}%)"
                 for r in similar_flagged[:4]
             ]
-            corr_lines.append("⚠️ **Pseudo proche d'un compte refusé/banni :** " + " ; ".join(sim_parts))
+            corr_lines.append("⚠️ **Username similar to declined/banned account:** " + " ; ".join(sim_parts))
         else:
-            corr_lines.append("• Aucun pseudo proche parmi les comptes refusés/bannis.")
+            corr_lines.append("• No similar username among declined/banned accounts.")
 
         embed_discord.add_field(
-            name="Corrélation interne (SQLite)",
+            name="Internal Correlation (SQLite)",
             value=truncate("\n".join(corr_lines), 950),
             inline=False,
         )
 
         history_text = await self._format_history_lines(history, guild)
         embed_discord.add_field(
-            name="Historique interne (SQLite)",
+            name="Internal History (SQLite)",
             value=history_text,
             inline=False,
         )
 
         embed_discord.add_field(
-            name="Changements d'identité (SQLite)",
+            name="Identity Changes (SQLite)",
             value=self._format_profile_changes(profile_changes),
             inline=False,
         )
 
         # --- Embed 2: External OSINT, APIs & Pivots ---
         embed_ext = discord.Embed(
-            title=f"🌐 OSINT Externe & Pivots (2/2) — {user.name}",
+            title=f"🌐 External OSINT & Pivots (2/2) — {user.name}",
             color=user.accent_color or COLOR_INFO,
             timestamp=datetime.now(timezone.utc),
         )
@@ -750,9 +750,9 @@ class OSINTCog(commands.Cog):
         if user.avatar is not None:
             reverse_text = _build_reverse_image_links(full_avatar_url)
         else:
-            reverse_text = "Avatar par défaut Discord — recherche inversée ignorée."
+            reverse_text = "Default Discord avatar — reverse image search skipped."
         embed_ext.add_field(
-            name="Recherche inversée sur l'avatar",
+            name="Reverse Avatar Search",
             value=reverse_text,
             inline=False,
         )
@@ -761,22 +761,22 @@ class OSINTCog(commands.Cog):
             for scan in handle_scans:
                 section_lines: list[str] = []
                 if scan["rich_hits"]:
-                    section_lines.append("**APIs publiques confirmées :**\n" + "\n".join(scan["rich_hits"]))
+                    section_lines.append("**Confirmed Public APIs:**\n" + "\n".join(scan["rich_hits"]))
                 if scan["found_links"]:
-                    section_lines.append("✅ **Profils trouvés :** " + " · ".join(scan["found_links"]))
+                    section_lines.append("✅ **Profiles Found:** " + " · ".join(scan["found_links"]))
                 if scan["potential_links"]:
-                    section_lines.append("⚠️ **Potentiels (à vérifier) :** " + " · ".join(scan["potential_links"]))
+                    section_lines.append("⚠️ **Potential (verify manually):** " + " · ".join(scan["potential_links"]))
                 if not section_lines:
-                    section_lines.append("Aucun profil public détecté automatiquement.")
+                    section_lines.append("No public profile automatically detected.")
                 embed_ext.add_field(
-                    name=f"Empreinte numérique — `{scan['handle']}`",
+                    name=f"Digital Footprint — `{scan['handle']}`",
                     value=truncate("\n".join(section_lines), 1000),
                     inline=False,
                 )
         else:
             embed_ext.add_field(
-                name="Empreinte numérique",
-                value="Pseudo non compatible avec une recherche d'identifiant standard.",
+                name="Digital Footprint",
+                value="Username is not compatible with standard handle lookup.",
                 inline=False,
             )
 
@@ -786,7 +786,7 @@ class OSINTCog(commands.Cog):
             inline=False,
         )
         embed_ext.set_footer(
-            text=f"Note : Discord ne permet à aucun bot de lister les serveurs privés externes d'un compte • ID {user.id}"
+            text=f"Note: Discord does not allow any bot to list external private servers of a user • ID {user.id}"
         )
 
         dossier_text = self._build_txt_dossier(
@@ -821,9 +821,9 @@ class OSINTCog(commands.Cog):
 
     @app_commands.command(
         name="osint",
-        description="Lance une pré-analyse OSINT approfondie sur un utilisateur Discord (réponse éphémère).",
+        description="Run a deep passive OSINT lookup on a Discord user (ephemeral reply).",
     )
-    @app_commands.describe(user="Membre, mention ou ID Discord à analyser")
+    @app_commands.describe(user="Member, mention, or Discord ID to inspect")
     @admin_only_check()
     async def osint_command(
         self,

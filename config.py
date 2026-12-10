@@ -15,7 +15,7 @@ class ConfigError(RuntimeError):
 def _require_str(name: str) -> str:
     value = os.getenv(name, "").strip()
     if not value:
-        raise ConfigError(f"Variable d'environnement manquante ou vide : {name}")
+        raise ConfigError(f"Missing or empty environment variable: {name}")
     return value
 
 
@@ -24,7 +24,7 @@ def _require_int(name: str) -> int:
     try:
         return int(raw)
     except ValueError as exc:
-        raise ConfigError(f"La variable {name} doit être un entier valide (reçu: {raw!r})") from exc
+        raise ConfigError(f"Environment variable {name} must be a valid integer (got: {raw!r})") from exc
 
 
 def _optional_int(name: str) -> int | None:
@@ -34,7 +34,7 @@ def _optional_int(name: str) -> int | None:
     try:
         return int(raw)
     except ValueError as exc:
-        raise ConfigError(f"La variable {name} doit être un entier valide (reçu: {raw!r})") from exc
+        raise ConfigError(f"Environment variable {name} must be a valid integer (got: {raw!r})") from exc
 
 
 def _optional_int_set(name: str) -> frozenset[int]:
@@ -50,7 +50,7 @@ def _optional_int_set(name: str) -> frozenset[int]:
             ids.add(int(cleaned))
         except ValueError as exc:
             raise ConfigError(
-                f"La variable {name} doit contenir uniquement des entiers séparés par des virgules (reçu: {cleaned!r})"
+                f"Environment variable {name} must contain only comma-separated integers (got: {cleaned!r})"
             ) from exc
     return frozenset(ids)
 

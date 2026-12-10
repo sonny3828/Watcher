@@ -56,18 +56,18 @@ def _parse_snowflake(raw: str, *, field_name: str = "message_id") -> int:
     cleaned = raw.strip()
     if not cleaned.isdigit():
         raise EmbedValidationError(
-            f"`{field_name}` invalide (`{raw}`). Indiquez un identifiant numérique Discord valide."
+            f"Invalid `{field_name}` (`{raw}`). Provide a valid numeric Discord ID."
         )
     value = int(cleaned)
     if value <= 0:
-        raise EmbedValidationError(f"`{field_name}` doit être un identifiant positif.")
+        raise EmbedValidationError(f"`{field_name}` must be a positive ID.")
     return value
 
 
 async def _read_json_attachment(attachment: discord.Attachment) -> dict[str, Any]:
     if attachment.size > MAX_JSON_UPLOAD_BYTES:
         raise EmbedValidationError(
-            f"Le fichier `{attachment.filename}` est trop volumineux (max 2 Mo)."
+            f"File `{attachment.filename}` is too large (max 2 MB)."
         )
     raw = await attachment.read()
     return parse_json_bytes(raw)
@@ -83,11 +83,11 @@ async def _read_extra_files(
             continue
         if att.size > MAX_ATTACHMENT_BYTES:
             raise EmbedValidationError(
-                f"La pièce jointe `{att.filename}` dépasse la limite de 25 Mo."
+                f"Attachment `{att.filename}` exceeds the 25 MB limit."
             )
         if att.filename in seen_names:
             raise EmbedValidationError(
-                f"Nom de pièce jointe en double : `{att.filename}`."
+                f"Duplicate attachment filename: `{att.filename}`."
             )
         seen_names.add(att.filename)
         data = await att.read()
@@ -104,7 +104,7 @@ class EmbedsCog(commands.Cog):
 
     embed_group = app_commands.Group(
         name="embed",
-        description="Moteur complet de création, gestion et interactivité de messages Discord",
+        description="Full Discord message, Embed, Components V2 & automation engine",
         default_permissions=discord.Permissions(administrator=True),
     )
 
@@ -133,14 +133,14 @@ class EmbedsCog(commands.Cog):
         base_channel = channel.parent if isinstance(channel, discord.Thread) else channel
         if not hasattr(base_channel, "webhooks"):
             raise EmbedValidationError(
-                "Les webhooks ne sont pas supportés dans ce type de salon."
+                "Webhooks are not supported in this channel type."
             )
 
         try:
             existing = await base_channel.webhooks()  # type: ignore[union-attr]
         except discord.Forbidden as exc:
             raise EmbedValidationError(
-                "Permission `Manage Webhooks` manquante pour gérer un webhook sur ce salon."
+                "Missing `Manage Webhooks` permission to manage a webhook in this channel."
             ) from exc
 
         bot_id = self.bot.user.id if self.bot.user else None
@@ -151,11 +151,11 @@ class EmbedsCog(commands.Cog):
         try:
             return await base_channel.create_webhook(  # type: ignore[union-attr]
                 name="Watcher Embeds",
-                reason="Webhook géré par le moteur d'embeds Watcher",
+                reason="Webhook managed by the Watcher embed engine",
             )
         except discord.Forbidden as exc:
             raise EmbedValidationError(
-                "Permission `Manage Webhooks` insuffisante pour créer un webhook sur ce salon."
+                "Insufficient `Manage Webhooks` permission to create a webhook in this channel."
             ) from exc
 
     async def _add_reactions_safe(
@@ -168,7 +168,7 @@ class EmbedsCog(commands.Cog):
             try:
                 await message.add_reaction(emoji)
             except (discord.HTTPException, discord.Forbidden, TypeError) as exc:
-                warnings.append(f"Réaction ignorée (`{emoji}`) : {exc}")
+                warnings.append(f"Reaction skipped (`{emoji}`): {exc}")
         return warnings
 
     async def _prepare_rendered(
@@ -203,7 +203,7 @@ class EmbedsCog(commands.Cog):
 
         if rendered.webhook is not None:
             if not isinstance(channel, discord.abc.GuildChannel):
-                raise EmbedValidationError("L'envoi via webhook nécessite un salon de serveur.")
+                raise EmbedValidationError("Webhook publishing requires a server channel.")
             webhook = await self._get_or_create_webhook(channel)
             webhook_id = webhook.id
             send_kwargs: dict[str, Any] = {
@@ -333,7 +333,7 @@ class EmbedsCog(commands.Cog):
                             edited_msg = await wh.edit_message(existing_msg.id, **wh_kwargs)
                             break
             except (discord.Forbidden, discord.HTTPException) as exc:
-                logger.warning("Échec édition via webhook %s : %s", webhook_id, exc)
+                logger.warning("Failed to edit via webhook %s: %s", webhook_id, exc)
                 webhook_id = None
 
         if edited_msg is None:
@@ -393,7 +393,7 @@ class EmbedsCog(commands.Cog):
             try:
                 raw_data = json.loads(row["raw_json"])
             except json.JSONDecodeError:
-                logger.error("JSON live corrompu pour message %s — suppression.", msg_id)
+                logger.error("Corrupted live JSON for message %s — removing.", msg_id)
                 await self.bot.db.delete_live_embed(msg_id)
                 continue
 
@@ -403,7 +403,7 @@ class EmbedsCog(commands.Cog):
                 try:
                     channel = await self.bot.fetch_channel(channel_id)
                 except discord.NotFound:
-                    logger.info("Salon %s introuvable — nettoyage live embed %s.", channel_id, msg_id)
+                    logger.info("Channel %s not found — cleaning up live embed %s.", channel_id, msg_id)
                     await self.bot.db.delete_live_embed(msg_id)
                     await self.bot.db.delete_interactive_message(msg_id)
                     continue
@@ -445,13 +445,13 @@ class EmbedsCog(commands.Cog):
 
                 await self.bot.db.touch_live_embed(msg_id, now)
             except discord.NotFound:
-                logger.info("Message live %s supprimé sur Discord — nettoyage BDD.", msg_id)
+                logger.info("Live message %s deleted on Discord — cleaning up DB.", msg_id)
                 await self.bot.db.delete_live_embed(msg_id)
                 await self.bot.db.delete_interactive_message(msg_id)
             except (discord.Forbidden, discord.HTTPException) as exc:
-                logger.warning("Échec mise à jour live %s : %s", msg_id, exc)
+                logger.warning("Failed to update live embed %s: %s", msg_id, exc)
             except Exception:
-                logger.exception("Erreur inattendue dans live_update_loop pour %s", msg_id)
+                logger.exception("Unexpected error in live_update_loop for %s", msg_id)
 
     @live_update_loop.before_loop
     async def before_live_update_loop(self) -> None:
@@ -472,7 +472,7 @@ class EmbedsCog(commands.Cog):
                 raw_data = json.loads(entry["json_data"])
                 validate_or_raise(raw_data, available_attachments=None)
             except Exception as exc:
-                logger.error("Envoi programmé #%s invalide : %s", sched_id, exc)
+                logger.error("Invalid scheduled embed #%s: %s", sched_id, exc)
                 await self.bot.db.delete_scheduled_embed(sched_id)
                 continue
 
@@ -481,7 +481,7 @@ class EmbedsCog(commands.Cog):
                 try:
                     channel = await self.bot.fetch_channel(channel_id)
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
-                    logger.warning("Salon %s inaccessible pour envoi programmé #%s : %s", channel_id, sched_id, exc)
+                    logger.warning("Channel %s inaccessible for scheduled embed #%s: %s", channel_id, sched_id, exc)
                     await self.bot.db.delete_scheduled_embed(sched_id)
                     continue
 
@@ -497,7 +497,7 @@ class EmbedsCog(commands.Cog):
                     created_by=created_by,
                 )
             except Exception as exc:
-                logger.error("Échec publication programmée #%s : %s", sched_id, exc)
+                logger.error("Failed to publish scheduled embed #%s: %s", sched_id, exc)
             finally:
                 await self.bot.db.delete_scheduled_embed(sched_id)
 
@@ -527,14 +527,14 @@ class EmbedsCog(commands.Cog):
     # Slash Commands (/embed ...)
     # ------------------------------------------------------------------
 
-    @embed_group.command(name="preview", description="Valide et affiche un aperçu éphémère exact du JSON")
+    @embed_group.command(name="preview", description="Validate and display an exact ephemeral preview of a JSON file")
     @admin_only_check()
     @app_commands.describe(
-        fichier_json="Fichier .json conforme au schéma du moteur",
-        file1="Pièce jointe optionnelle #1 (référençable via attachment://nom)",
-        file2="Pièce jointe optionnelle #2",
-        file3="Pièce jointe optionnelle #3",
-        file4="Pièce jointe optionnelle #4",
+        fichier_json="Valid .json file matching the engine schema",
+        file1="Optional attachment #1 (referenced as attachment://filename)",
+        file2="Optional attachment #2",
+        file3="Optional attachment #3",
+        file4="Optional attachment #4",
     )
     async def cmd_preview(
         self,
@@ -556,7 +556,7 @@ class EmbedsCog(commands.Cog):
             rendered = await self._prepare_rendered(raw_data, guild=interaction.guild, preview=True)
         except EmbedValidationError as exc:
             await interaction.followup.send(
-                f"❌ **Validation échouée :**\n{exc.format_discord()}",
+                f"❌ **Validation failed:**\n{exc.format_discord()}",
                 ephemeral=True,
             )
             return
@@ -564,11 +564,11 @@ class EmbedsCog(commands.Cog):
         files = _to_discord_files(file_blobs)
         notes: list[str] = []
         if rendered.webhook:
-            notes.append(f"Webhook configuré : `{rendered.webhook.get('name') or 'Watcher Embeds'}`")
+            notes.append(f"Webhook configured: `{rendered.webhook.get('name') or 'Watcher Embeds'}`")
         if rendered.reactions:
-            notes.append("Réactions auto : " + " ".join(rendered.reactions))
+            notes.append("Auto reactions: " + " ".join(rendered.reactions))
         if rendered.live:
-            notes.append(f"Mode Live actif (toutes les {rendered.live.get('interval_seconds', 120)}s)")
+            notes.append(f"Live mode enabled (every {rendered.live.get('interval_seconds', 120)}s)")
 
         kwargs: dict[str, Any] = {
             "ephemeral": True,
@@ -584,11 +584,11 @@ class EmbedsCog(commands.Cog):
             if rendered.poll_spec is not None and len(preview_embeds) < 10:
                 preview_embeds.append(build_poll_preview_embed(rendered.poll_spec))
             elif rendered.poll_spec is not None:
-                notes.append("Sondage natif présent (non prévisualisable au-delà de 10 embeds).")
+                notes.append("Native poll present (cannot preview beyond 10 embeds).")
 
             content_parts = [rendered.content] if rendered.content else []
             if notes:
-                content_parts.append("-# 👁️ Aperçu — " + " · ".join(notes))
+                content_parts.append("-# 👁️ Preview — " + " · ".join(notes))
             if content_parts:
                 kwargs["content"] = truncate("\n".join(content_parts), 2000)
             if preview_embeds:
@@ -600,24 +600,24 @@ class EmbedsCog(commands.Cog):
             await interaction.followup.send(**kwargs)
             if rendered.mode == "v2" and notes:
                 await interaction.followup.send(
-                    "-# 👁️ Aperçu V2 — " + " · ".join(notes),
+                    "-# 👁️ V2 Preview — " + " · ".join(notes),
                     ephemeral=True,
                 )
         except discord.HTTPException as exc:
             await interaction.followup.send(
-                f"❌ Discord a refusé l'aperçu : `{exc.text or exc}`",
+                f"❌ Discord rejected the preview: `{exc.text or exc}`",
                 ephemeral=True,
             )
 
-    @embed_group.command(name="send", description="Valide et publie un message JSON dans un salon")
+    @embed_group.command(name="send", description="Validate and publish a JSON message into a channel")
     @admin_only_check()
     @app_commands.describe(
-        channel="Salon cible de publication",
-        fichier_json="Fichier .json conforme au schéma",
-        file1="Pièce jointe optionnelle #1",
-        file2="Pièce jointe optionnelle #2",
-        file3="Pièce jointe optionnelle #3",
-        file4="Pièce jointe optionnelle #4",
+        channel="Target channel",
+        fichier_json="Valid .json file matching the schema",
+        file1="Optional attachment #1",
+        file2="Optional attachment #2",
+        file3="Optional attachment #3",
+        file4="Optional attachment #4",
     )
     async def cmd_send(
         self,
@@ -645,38 +645,38 @@ class EmbedsCog(commands.Cog):
             )
         except EmbedValidationError as exc:
             await interaction.followup.send(
-                f"❌ **Validation échouée :**\n{exc.format_discord()}",
+                f"❌ **Validation failed:**\n{exc.format_discord()}",
                 ephemeral=True,
             )
             return
         except discord.Forbidden:
             await interaction.followup.send(
-                f"❌ Permission insuffisante pour publier dans {channel.mention}.",
+                f"❌ Insufficient permission to post in {channel.mention}.",
                 ephemeral=True,
             )
             return
         except discord.HTTPException as exc:
             await interaction.followup.send(
-                f"❌ Erreur Discord lors de la publication : `{exc.text or exc}`",
+                f"❌ Discord error while publishing: `{exc.text or exc}`",
                 ephemeral=True,
             )
             return
 
-        reply = f"✅ Message publié dans {channel.mention} : {msg.jump_url} (`{msg.id}`)"
+        reply = f"✅ Message published in {channel.mention}: {msg.jump_url} (`{msg.id}`)"
         if warnings:
             reply += "\n⚠️ " + "\n⚠️ ".join(warnings[:5])
         await interaction.followup.send(reply, ephemeral=True)
 
-    @embed_group.command(name="edit", description="Met à jour un message existant sans changer son ID")
+    @embed_group.command(name="edit", description="Update an existing message in place without changing its ID")
     @admin_only_check()
     @app_commands.describe(
-        channel="Salon contenant le message",
-        message_id="ID du message à modifier",
-        fichier_json="Nouveau fichier .json",
-        file1="Pièce jointe optionnelle #1",
-        file2="Pièce jointe optionnelle #2",
-        file3="Pièce jointe optionnelle #3",
-        file4="Pièce jointe optionnelle #4",
+        channel="Channel containing the message",
+        message_id="ID of the message to update",
+        fichier_json="Updated .json file",
+        file1="Optional attachment #1",
+        file2="Optional attachment #2",
+        file3="Optional attachment #3",
+        file4="Optional attachment #4",
     )
     async def cmd_edit(
         self,
@@ -708,40 +708,40 @@ class EmbedsCog(commands.Cog):
             )
         except EmbedValidationError as exc:
             await interaction.followup.send(
-                f"❌ **Validation échouée :**\n{exc.format_discord()}",
+                f"❌ **Validation failed:**\n{exc.format_discord()}",
                 ephemeral=True,
             )
             return
         except discord.NotFound:
             await interaction.followup.send(
-                "❌ Message introuvable dans ce salon.",
+                "❌ Message not found in this channel.",
                 ephemeral=True,
             )
             return
         except discord.Forbidden:
             await interaction.followup.send(
-                "❌ Permission insuffisante pour modifier ce message.",
+                "❌ Insufficient permission to edit this message.",
                 ephemeral=True,
             )
             return
         except discord.HTTPException as exc:
             await interaction.followup.send(
-                f"❌ Erreur Discord lors de l'édition : `{exc.text or exc}`",
+                f"❌ Discord error while editing: `{exc.text or exc}`",
                 ephemeral=True,
             )
             return
 
         await interaction.followup.send(
-            f"✅ Message mis à jour : {edited.jump_url} (`{edited.id}`)",
+            f"✅ Message updated: {edited.jump_url} (`{edited.id}`)",
             ephemeral=True,
         )
 
-    @embed_group.command(name="clone", description="Duplique un message existant et sa configuration vers un autre salon")
+    @embed_group.command(name="clone", description="Duplicate an existing message and its configuration into another channel")
     @admin_only_check()
     @app_commands.describe(
-        source_channel="Salon source",
-        message_id="ID du message à cloner",
-        target_channel="Salon de destination",
+        source_channel="Source channel",
+        message_id="ID of the message to clone",
+        target_channel="Destination channel",
     )
     async def cmd_clone(
         self,
@@ -758,10 +758,10 @@ class EmbedsCog(commands.Cog):
             await interaction.followup.send(f"❌ {exc.format_discord()}", ephemeral=True)
             return
         except discord.NotFound:
-            await interaction.followup.send("❌ Message source introuvable.", ephemeral=True)
+            await interaction.followup.send("❌ Source message not found.", ephemeral=True)
             return
         except (discord.Forbidden, discord.HTTPException) as exc:
-            await interaction.followup.send(f"❌ Impossible de lire le message source : `{exc}`", ephemeral=True)
+            await interaction.followup.send(f"❌ Unable to read source message: `{exc}`", ephemeral=True)
             return
 
         record = await self.bot.db.get_interactive_message(msg_id)
@@ -789,27 +789,27 @@ class EmbedsCog(commands.Cog):
             )
         except EmbedValidationError as exc:
             await interaction.followup.send(
-                f"❌ **Validation échouée lors du clonage :**\n{exc.format_discord()}",
+                f"❌ **Validation failed while cloning:**\n{exc.format_discord()}",
                 ephemeral=True,
             )
             return
         except (discord.Forbidden, discord.HTTPException) as exc:
             await interaction.followup.send(
-                f"❌ Erreur lors de la publication du clone : `{exc}`",
+                f"❌ Error while publishing clone: `{exc}`",
                 ephemeral=True,
             )
             return
 
-        reply = f"✅ Message cloné vers {target_channel.mention} : {cloned.jump_url} (`{cloned.id}`)"
+        reply = f"✅ Message cloned to {target_channel.mention}: {cloned.jump_url} (`{cloned.id}`)"
         if warnings:
             reply += "\n⚠️ " + "\n⚠️ ".join(warnings[:5])
         await interaction.followup.send(reply, ephemeral=True)
 
-    @embed_group.command(name="export", description="Exporte la configuration JSON complète d'un message")
+    @embed_group.command(name="export", description="Export the full JSON configuration of a message")
     @admin_only_check()
     @app_commands.describe(
-        channel="Salon du message",
-        message_id="ID du message à exporter",
+        channel="Channel containing the message",
+        message_id="ID of the message to export",
     )
     async def cmd_export(
         self,
@@ -825,20 +825,20 @@ class EmbedsCog(commands.Cog):
             return
 
         record = await self.bot.db.get_interactive_message(msg_id)
-        source_note = "BDD interne"
+        source_note = "internal DB"
         if record is not None:
             raw_data = json.loads(record["raw_json"])
         else:
             try:
                 msg = await channel.fetch_message(msg_id)
             except discord.NotFound:
-                await interaction.followup.send("❌ Message introuvable.", ephemeral=True)
+                await interaction.followup.send("❌ Message not found.", ephemeral=True)
                 return
             except (discord.Forbidden, discord.HTTPException) as exc:
-                await interaction.followup.send(f"❌ Impossible de lire ce message : `{exc}`", ephemeral=True)
+                await interaction.followup.send(f"❌ Unable to read this message: `{exc}`", ephemeral=True)
                 return
             raw_data = reconstruct_json_from_message(msg)
-            source_note = "reconstruction depuis Discord"
+            source_note = "reconstructed from Discord"
 
         formatted = json.dumps(raw_data, indent=2, ensure_ascii=False)
         file = discord.File(
@@ -846,14 +846,14 @@ class EmbedsCog(commands.Cog):
             filename=f"embed_{msg_id}.json",
         )
         await interaction.followup.send(
-            f"📤 Export JSON du message `{msg_id}` (source : {source_note}).",
+            f"📤 JSON export for message `{msg_id}` (source: {source_note}).",
             file=file,
             ephemeral=True,
         )
 
-    @embed_group.command(name="stoplive", description="Stoppe la mise à jour automatique d'un message live")
+    @embed_group.command(name="stoplive", description="Stop automatic updates for a live message")
     @admin_only_check()
-    @app_commands.describe(message_id="ID du message live à arrêter")
+    @app_commands.describe(message_id="ID of the live message to stop")
     async def cmd_stoplive(
         self,
         interaction: discord.Interaction,
@@ -868,20 +868,20 @@ class EmbedsCog(commands.Cog):
         removed = await self.bot.db.delete_live_embed(msg_id)
         if removed:
             await interaction.response.send_message(
-                f"⏹️ Mise à jour automatique arrêtée pour le message `{msg_id}` (le message Discord reste intact).",
+                f"⏹️ Automatic updates stopped for message `{msg_id}` (the Discord message remains intact).",
                 ephemeral=True,
             )
         else:
             await interaction.response.send_message(
-                f"ℹ️ Aucun suivi live actif trouvé pour le message `{msg_id}`.",
+                f"ℹ️ No active live tracking found for message `{msg_id}`.",
                 ephemeral=True,
             )
 
-    @embed_group.command(name="save", description="Sauvegarde ou met à jour un template JSON en base")
+    @embed_group.command(name="save", description="Save or update a JSON template in the database")
     @admin_only_check()
     @app_commands.describe(
-        nom="Nom court du template (ex: reglement, accueil)",
-        fichier_json="Fichier .json à sauvegarder",
+        nom="Short template name (e.g. rules, welcome)",
+        fichier_json="JSON file to save",
     )
     async def cmd_save(
         self,
@@ -893,7 +893,7 @@ class EmbedsCog(commands.Cog):
         clean_name = nom.strip().lower()
         if not clean_name or len(clean_name) > 64 or " " in clean_name:
             await interaction.followup.send(
-                "❌ Le nom du template doit faire 1 à 64 caractères sans espaces.",
+                "❌ Template name must be 1 to 64 characters with no spaces.",
                 ephemeral=True,
             )
             return
@@ -903,7 +903,7 @@ class EmbedsCog(commands.Cog):
             validate_or_raise(raw_data, available_attachments=None)
         except EmbedValidationError as exc:
             await interaction.followup.send(
-                f"❌ **Validation échouée :**\n{exc.format_discord()}",
+                f"❌ **Validation failed:**\n{exc.format_discord()}",
                 ephemeral=True,
             )
             return
@@ -914,11 +914,11 @@ class EmbedsCog(commands.Cog):
             interaction.user.id,
         )
         await interaction.followup.send(
-            f"💾 Template `{saved_name}` sauvegardé (mode `{raw_data.get('mode', 'classic')}`).",
+            f"💾 Template `{saved_name}` saved (mode `{raw_data.get('mode', 'classic')}`).",
             ephemeral=True,
         )
 
-    @embed_group.command(name="list", description="Liste les templates sauvegardés et les envois programmés")
+    @embed_group.command(name="list", description="List saved templates and pending scheduled messages")
     @admin_only_check()
     async def cmd_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -926,7 +926,7 @@ class EmbedsCog(commands.Cog):
         scheduled = await self.bot.db.list_scheduled_embeds()
 
         embed = discord.Embed(
-            title="📚 Bibliothèque & Planification d'Embeds",
+            title="📚 Embed Library & Schedule",
             color=discord.Color.blurple(),
             timestamp=datetime.now(timezone.utc),
         )
@@ -939,17 +939,17 @@ class EmbedsCog(commands.Cog):
                 except json.JSONDecodeError:
                     mode = "?"
                 tpl_lines.append(
-                    f"• **`{t['name']}`** (`{mode}`) — maj {format_ts(t['updated_at'], 'R')}"
+                    f"• **`{t['name']}`** (`{mode}`) — updated {format_ts(t['updated_at'], 'R')}"
                 )
             embed.add_field(
-                name=f"Templates sauvegardés ({len(templates)})",
+                name=f"Saved Templates ({len(templates)})",
                 value=truncate("\n".join(tpl_lines), 1000),
                 inline=False,
             )
         else:
             embed.add_field(
-                name="Templates sauvegardés (0)",
-                value="*Aucun template enregistré. Utilisez `/embed save`.*",
+                name="Saved Templates (0)",
+                value="*No saved templates yet. Use `/embed save`.*",
                 inline=False,
             )
 
@@ -960,25 +960,25 @@ class EmbedsCog(commands.Cog):
                     f"• **`#{s['id']}`** → <#{s['channel_id']}> — {format_ts(s['send_at'], 'F')} ({format_ts(s['send_at'], 'R')})"
                 )
             embed.add_field(
-                name=f"Envois programmés en attente ({len(scheduled)})",
+                name=f"Pending Scheduled Messages ({len(scheduled)})",
                 value=truncate("\n".join(sch_lines), 1000),
                 inline=False,
             )
         else:
             embed.add_field(
-                name="Envois programmés (0)",
-                value="*Aucun envoi programmé en attente.*",
+                name="Scheduled Messages (0)",
+                value="*No pending scheduled messages.*",
                 inline=False,
             )
 
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @embed_group.command(name="send_template", description="Publie un template sauvegardé dans un salon")
+    @embed_group.command(name="send_template", description="Publish a saved template into a channel")
     @admin_only_check()
     @app_commands.autocomplete(nom=_template_name_autocomplete)
     @app_commands.describe(
-        nom="Nom du template sauvegardé",
-        channel="Salon cible",
+        nom="Saved template name",
+        channel="Target channel",
     )
     async def cmd_send_template(
         self,
@@ -990,7 +990,7 @@ class EmbedsCog(commands.Cog):
         tpl = await self.bot.db.get_embed_template(nom)
         if tpl is None:
             await interaction.followup.send(
-                f"❌ Template `{nom}` introuvable.",
+                f"❌ Template `{nom}` not found.",
                 ephemeral=True,
             )
             return
@@ -1006,26 +1006,26 @@ class EmbedsCog(commands.Cog):
             )
         except EmbedValidationError as exc:
             await interaction.followup.send(
-                f"❌ **Validation échouée :**\n{exc.format_discord()}",
+                f"❌ **Validation failed:**\n{exc.format_discord()}",
                 ephemeral=True,
             )
             return
         except (discord.Forbidden, discord.HTTPException) as exc:
             await interaction.followup.send(
-                f"❌ Erreur lors de la publication du template : `{exc}`",
+                f"❌ Error while publishing template: `{exc}`",
                 ephemeral=True,
             )
             return
 
-        reply = f"✅ Template `{tpl['name']}` publié dans {channel.mention} : {msg.jump_url}"
+        reply = f"✅ Template `{tpl['name']}` published in {channel.mention}: {msg.jump_url}"
         if warnings:
             reply += "\n⚠️ " + "\n⚠️ ".join(warnings[:5])
         await interaction.followup.send(reply, ephemeral=True)
 
-    @embed_group.command(name="delete_template", description="Supprime un template de la base")
+    @embed_group.command(name="delete_template", description="Delete a template from the database")
     @admin_only_check()
     @app_commands.autocomplete(nom=_template_name_autocomplete)
-    @app_commands.describe(nom="Nom du template à supprimer")
+    @app_commands.describe(nom="Name of the template to delete")
     async def cmd_delete_template(
         self,
         interaction: discord.Interaction,
@@ -1034,21 +1034,21 @@ class EmbedsCog(commands.Cog):
         deleted = await self.bot.db.delete_embed_template(nom)
         if deleted:
             await interaction.response.send_message(
-                f"🗑️ Template `{nom.strip().lower()}` supprimé.",
+                f"🗑️ Template `{nom.strip().lower()}` deleted.",
                 ephemeral=True,
             )
         else:
             await interaction.response.send_message(
-                f"❌ Template `{nom}` introuvable.",
+                f"❌ Template `{nom}` not found.",
                 ephemeral=True,
             )
 
-    @embed_group.command(name="schedule", description="Programme l'envoi automatique d'un JSON (heure de Paris)")
+    @embed_group.command(name="schedule", description="Schedule automatic publishing of a JSON file (Europe/Paris time)")
     @admin_only_check()
     @app_commands.describe(
-        channel="Salon cible",
-        date_heure="Date et heure au format YYYY-MM-DD HH:MM (fuseau Europe/Paris)",
-        fichier_json="Fichier .json à programmer",
+        channel="Target channel",
+        date_heure="Date & time in YYYY-MM-DD HH:MM format (Europe/Paris timezone)",
+        fichier_json="JSON file to schedule",
     )
     async def cmd_schedule(
         self,
@@ -1062,7 +1062,7 @@ class EmbedsCog(commands.Cog):
             naive_dt = datetime.strptime(date_heure.strip(), "%Y-%m-%d %H:%M")
         except ValueError:
             await interaction.followup.send(
-                "❌ Format de date invalide. Format attendu : `YYYY-MM-DD HH:MM` (ex: `2026-12-25 18:30`, heure de Paris).",
+                "❌ Invalid date format. Expected: `YYYY-MM-DD HH:MM` (e.g. `2026-12-25 18:30`, Europe/Paris time).",
                 ephemeral=True,
             )
             return
@@ -1071,7 +1071,7 @@ class EmbedsCog(commands.Cog):
         send_at = int(paris_dt.astimezone(timezone.utc).timestamp())
         if send_at <= int(time.time()):
             await interaction.followup.send(
-                "❌ La date/heure programmée doit être située dans le futur (fuseau `Europe/Paris`).",
+                "❌ Scheduled date/time must be in the future (`Europe/Paris` timezone).",
                 ephemeral=True,
             )
             return
@@ -1081,7 +1081,7 @@ class EmbedsCog(commands.Cog):
             validate_or_raise(raw_data, available_attachments=None)
         except EmbedValidationError as exc:
             await interaction.followup.send(
-                f"❌ **Validation échouée :**\n{exc.format_discord()}",
+                f"❌ **Validation failed:**\n{exc.format_discord()}",
                 ephemeral=True,
             )
             return
@@ -1093,11 +1093,11 @@ class EmbedsCog(commands.Cog):
             interaction.user.id,
         )
         await interaction.followup.send(
-            f"⏰ Envoi programmé **#{sched_id}** dans {channel.mention} pour le {format_ts(send_at, 'F')} ({format_ts(send_at, 'R')}).",
+            f"⏰ Scheduled message **#{sched_id}** in {channel.mention} for {format_ts(send_at, 'F')} ({format_ts(send_at, 'R')}).",
             ephemeral=True,
         )
 
-    @embed_group.command(name="prompt", description="Génère et envoie la spécification IA autonome embed_ai_spec.md")
+    @embed_group.command(name="prompt", description="Generate and download the standalone AI spec file embed_ai_spec.md")
     @admin_only_check()
     async def cmd_prompt(self, interaction: discord.Interaction) -> None:
         guild_id = interaction.guild_id or self.bot.config.guild_id
@@ -1110,7 +1110,7 @@ class EmbedsCog(commands.Cog):
             filename="embed_ai_spec.md",
         )
         await interaction.response.send_message(
-            "📄 Voici `embed_ai_spec.md` : joignez ce fichier directement à votre conversation IA puis formulez votre demande dans le chat.",
+            "📄 Here is `embed_ai_spec.md`: attach this file directly to your AI chat and write your request normally.",
             file=file,
             ephemeral=True,
         )

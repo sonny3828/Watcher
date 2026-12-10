@@ -26,19 +26,34 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("watcher.moderation")
 
-_RISK_ORDER = {"Élevé": 0, "Modéré": 1, "Faible": 2}
+_RISK_ORDER = {
+    "High": 0,
+    "Moderate": 1,
+    "Low": 2,
+    "Élevé": 0,
+    "Modéré": 1,
+    "Faible": 2,
+}
+_RISK_LABEL_MAP = {
+    "High": "High",
+    "Moderate": "Moderate",
+    "Low": "Low",
+    "Élevé": "High",
+    "Modéré": "Moderate",
+    "Faible": "Low",
+}
 _ID_EXTRACT_RE = re.compile(r"(\d{15,22})")
 _AVATAR_URL_HASH_RE = re.compile(r"/avatars/\d+/(?P<hash>[a-zA-Z0-9_]+)\.")
 
 _MATCH_TYPE_CHOICES = [
-    app_commands.Choice(name="ID Discord (user_id)", value="user_id"),
-    app_commands.Choice(name="Mot-clé pseudo (keyword)", value="keyword"),
-    app_commands.Choice(name="Hash avatar (avatar_hash)", value="avatar_hash"),
+    app_commands.Choice(name="Discord ID (user_id)", value="user_id"),
+    app_commands.Choice(name="Username keyword (keyword)", value="keyword"),
+    app_commands.Choice(name="Avatar hash (avatar_hash)", value="avatar_hash"),
 ]
 
 _BLACKLIST_ACTION_CHOICES = [
-    app_commands.Choice(name="Ban permanent auto (défaut)", value="ban"),
-    app_commands.Choice(name="Kick auto", value="kick"),
+    app_commands.Choice(name="Auto permanent ban (default)", value="ban"),
+    app_commands.Choice(name="Auto kick", value="kick"),
 ]
 
 
@@ -47,20 +62,20 @@ def _normalize_watch_value(match_type: str, raw_value: str) -> str:
     if match_type == "user_id":
         m = _ID_EXTRACT_RE.search(cleaned)
         if not m:
-            raise ValueError("ID Discord invalide (attendu : un identifiant numérique ou une mention).")
+            raise ValueError("Invalid Discord ID (expected a numeric ID or mention).")
         return m.group(1)
     if match_type == "keyword":
         if len(cleaned) < 2:
-            raise ValueError("Le mot-clé doit contenir au moins 2 caractères.")
+            raise ValueError("Keyword must be at least 2 characters long.")
         return cleaned.lower()
     if match_type == "avatar_hash":
         url_match = _AVATAR_URL_HASH_RE.search(cleaned)
         if url_match:
             return url_match.group("hash")
         if not re.match(r"^[A-Za-z0-9_]{6,64}$", cleaned):
-            raise ValueError("Hash d'avatar invalide (copiez le hash depuis /osint ou l'URL d'avatar).")
+            raise ValueError("Invalid avatar hash (copy it from /osint or the avatar URL).")
         return cleaned
-    raise ValueError("Type de critère inconnu.")
+    raise ValueError("Unknown match type.")
 
 
 class ModerationCog(commands.Cog):
@@ -84,7 +99,7 @@ class ModerationCog(commands.Cog):
             try:
                 await channel.send(embed=embed)
             except (discord.Forbidden, discord.HTTPException) as exc:
-                logger.error("Impossible d'envoyer le log de modération : %s", exc)
+                logger.error("Failed to send moderation log: %s", exc)
 
     @tasks.loop(minutes=1)
     async def check_temp_bans(self) -> None:
@@ -103,34 +118,34 @@ class ModerationCog(commands.Cog):
             try:
                 await guild.unban(
                     discord.Object(id=user_id),
-                    reason="Expiration automatique du bannissement temporaire",
+                    reason="Automatic temporary ban expiration",
                 )
             except discord.NotFound:
                 # Already unbanned manually
                 pass
             except discord.Forbidden:
-                logger.error("Permission insuffisante pour débannir %s.", user_id)
+                logger.error("Insufficient permission to unban %s.", user_id)
                 continue
             except discord.HTTPException as exc:
-                logger.error("Erreur HTTP lors du débannissement auto de %s : %s", user_id, exc)
+                logger.error("HTTP error during auto-unban of %s: %s", user_id, exc)
                 continue
 
             await self.bot.db.remove_temp_ban(user_id)
             await self.bot.db.add_history_event(
                 user_id,
                 "unbanned",
-                reason="Expiration automatique du ban temporaire",
+                reason="Automatic temporary ban expiration",
             )
             target_label = await resolve_user_label(self.bot, user_id, guild)
             await self._send_log(
                 build_unban_log_embed(
                     user_id=user_id,
-                    reason=f"Expiration du ban temporaire (initial : {entry.get('reason') or 'N/A'})",
+                    reason=f"Temporary ban expired (initial: {entry.get('reason') or 'N/A'})",
                     automatic=True,
                     target_label=target_label,
                 )
             )
-            logger.info("Débannissement automatique exécuté pour user_id=%s", user_id)
+            logger.info("Executed automatic unban for user_id=%s", user_id)
 
     @check_temp_bans.before_loop
     async def before_check_temp_bans(self) -> None:
@@ -138,7 +153,7 @@ class ModerationCog(commands.Cog):
 
     @app_commands.command(
         name="pending",
-        description="Liste les membres toujours présents sans le rôle membre.",
+        description="List members still on the server without the member role.",
     )
     @admin_only_check()
     async def pending_command(self, interaction: discord.Interaction) -> None:
@@ -146,13 +161,13 @@ class ModerationCog(commands.Cog):
 
         guild = interaction.guild or self.bot.get_guild(self.bot.config.guild_id)
         if guild is None:
-            await interaction.followup.send("Serveur introuvable.", ephemeral=True)
+            await interaction.followup.send("Server not found.", ephemeral=True)
             return
 
         member_role = guild.get_role(self.bot.config.member_role_id)
         if member_role is None:
             await interaction.followup.send(
-                f"Rôle membre introuvable (`{self.bot.config.member_role_id}`).",
+                f"Member role not found (`{self.bot.config.member_role_id}`).",
                 ephemeral=True,
             )
             return
@@ -163,7 +178,7 @@ class ModerationCog(commands.Cog):
 
         if not pending_members:
             await interaction.followup.send(
-                "Aucun membre en attente de validation actuellement.",
+                "No members are currently pending review.",
                 ephemeral=True,
             )
             return
@@ -174,8 +189,9 @@ class ModerationCog(commands.Cog):
             if req is None:
                 req = await self.bot.db.get_latest_request_by_user(member.id)
 
-            risk_level = req["risk_level"] if req else "Inconnu"
-            joined_ts = format_ts(member.joined_at, "R") if member.joined_at else "Inconnu"
+            raw_risk = req["risk_level"] if req else "Unknown"
+            risk_level = _RISK_LABEL_MAP.get(raw_risk, raw_risk)
+            joined_ts = format_ts(member.joined_at, "R") if member.joined_at else "Unknown"
             joined_epoch = member.joined_at.timestamp() if member.joined_at else 0.0
 
             jump_part = ""
@@ -184,13 +200,13 @@ class ModerationCog(commands.Cog):
                     f"https://discord.com/channels/{guild.id}/"
                     f"{req['channel_id']}/{req['message_id']}"
                 )
-                jump_part = f" · [Voir la fiche]({jump_url})"
+                jump_part = f" · [View Card]({jump_url})"
 
             line = (
                 f"• {format_user_searchable(member)} — "
-                f"Arrivée {joined_ts} · Risque : **{risk_level}**{jump_part}"
+                f"Joined {joined_ts} · Risk: **{risk_level}**{jump_part}"
             )
-            entries.append((_RISK_ORDER.get(risk_level, 99), joined_epoch, line))
+            entries.append((_RISK_ORDER.get(raw_risk, 99), joined_epoch, line))
 
         entries.sort(key=lambda item: (item[0], item[1]))
         lines = [item[2] for item in entries]
@@ -212,9 +228,9 @@ class ModerationCog(commands.Cog):
         total = len(pending_members)
         for idx, chunk in enumerate(chunks[:5], start=1):
             title = (
-                f"⏳ Membres en attente ({total})"
+                f"⏳ Pending Members ({total})"
                 if len(chunks) == 1
-                else f"⏳ Membres en attente ({total}) — {idx}/{len(chunks)}"
+                else f"⏳ Pending Members ({total}) — {idx}/{len(chunks)}"
             )
             embeds.append(
                 discord.Embed(
@@ -229,7 +245,7 @@ class ModerationCog(commands.Cog):
 
     @app_commands.command(
         name="banlist",
-        description="Affiche la liste des bannissements temporaires actifs.",
+        description="Display the list of active temporary bans.",
     )
     @admin_only_check()
     async def banlist_command(self, interaction: discord.Interaction) -> None:
@@ -238,7 +254,7 @@ class ModerationCog(commands.Cog):
         bans = await self.bot.db.get_active_temp_bans()
         if not bans:
             await interaction.followup.send(
-                "Aucun bannissement temporaire actif.",
+                "No active temporary bans.",
                 ephemeral=True,
             )
             return
@@ -246,17 +262,17 @@ class ModerationCog(commands.Cog):
         guild = interaction.guild or self.bot.get_guild(self.bot.config.guild_id)
         lines: list[str] = []
         for row in bans[:25]:
-            reason = truncate(row.get("reason") or "Aucune raison", 120)
+            reason = truncate(row.get("reason") or "No reason provided", 120)
             target_label = await resolve_user_label(self.bot, row["user_id"], guild)
             actor_label = await resolve_user_label(self.bot, row["actor_id"], guild)
             lines.append(
                 f"• {target_label} — "
-                f"Expire {format_ts(row['expires_at'], 'R')} ({format_ts(row['expires_at'], 'F')})\n"
-                f"  ↳ Par {actor_label} · Raison : {reason}"
+                f"Expires {format_ts(row['expires_at'], 'R')} ({format_ts(row['expires_at'], 'F')})\n"
+                f"  ↳ By {actor_label} · Reason: {reason}"
             )
 
         embed = discord.Embed(
-            title=f"🔨 Bannissements temporaires actifs ({len(bans)})",
+            title=f"🔨 Active Temporary Bans ({len(bans)})",
             description=truncate("\n".join(lines), 4000),
             color=COLOR_WARN,
             timestamp=datetime.now(timezone.utc),
@@ -265,9 +281,9 @@ class ModerationCog(commands.Cog):
 
     @app_commands.command(
         name="unban",
-        description="Débannit manuellement un utilisateur par son ID et nettoie la base.",
+        description="Manually unban a user by ID and clean up the temp-ban database.",
     )
-    @app_commands.describe(user_id="ID Discord (ou mention) de l'utilisateur à débannir")
+    @app_commands.describe(user_id="Discord ID (or mention) of the user to unban")
     @admin_only_check()
     async def unban_command(
         self,
@@ -277,7 +293,7 @@ class ModerationCog(commands.Cog):
         match = _ID_EXTRACT_RE.search(user_id)
         if not match:
             await interaction.response.send_message(
-                "ID utilisateur invalide. Fournissez un identifiant Discord numérique.",
+                "Invalid user ID. Please provide a numeric Discord ID.",
                 ephemeral=True,
             )
             return
@@ -287,31 +303,31 @@ class ModerationCog(commands.Cog):
 
         guild = interaction.guild or self.bot.get_guild(self.bot.config.guild_id)
         if guild is None:
-            await interaction.followup.send("Serveur introuvable.", ephemeral=True)
+            await interaction.followup.send("Server not found.", ephemeral=True)
             return
 
         was_banned_on_guild = True
         try:
             await guild.unban(
                 discord.Object(id=target_id),
-                reason=f"Débannissement manuel par {interaction.user}",
+                reason=f"Manual unban by {interaction.user}",
             )
         except discord.NotFound:
             was_banned_on_guild = False
         except discord.Forbidden:
             await interaction.followup.send(
-                "Permission insuffisante pour débannir cet utilisateur.",
+                "Insufficient permission to unban this user.",
                 ephemeral=True,
             )
             return
         except discord.HTTPException as exc:
-            await interaction.followup.send(f"Erreur HTTP : {exc}", ephemeral=True)
+            await interaction.followup.send(f"HTTP error: {exc}", ephemeral=True)
             return
 
         removed_temp = await self.bot.db.remove_temp_ban(target_id)
         if not was_banned_on_guild and not removed_temp:
             await interaction.followup.send(
-                f"L'utilisateur `{target_id}` n'est ni banni sur le serveur, ni présent dans les temp-bans.",
+                f"User `{target_id}` is neither banned on the server nor in the temp-bans list.",
                 ephemeral=True,
             )
             return
@@ -323,12 +339,12 @@ class ModerationCog(commands.Cog):
             target_id,
             "unbanned",
             actor_id=interaction.user.id,
-            reason="Débannissement manuel (/unban)",
+            reason="Manual unban (/unban)",
         )
         await self._send_log(
             build_unban_log_embed(
                 user_id=target_id,
-                reason="Débannissement manuel via /unban",
+                reason="Manual unban via /unban",
                 automatic=False,
                 actor_id=interaction.user.id,
                 target_label=target_label,
@@ -336,9 +352,9 @@ class ModerationCog(commands.Cog):
             )
         )
 
-        status_detail = "débanni du serveur" if was_banned_on_guild else "retiré de la base temp-bans"
+        status_detail = "unbanned from the server" if was_banned_on_guild else "removed from temp-bans"
         await interaction.followup.send(
-            f"Utilisateur {target_label} {status_detail}.",
+            f"User {target_label} {status_detail}.",
             ephemeral=True,
         )
 
@@ -348,18 +364,18 @@ class ModerationCog(commands.Cog):
 
     watchlist_group = app_commands.Group(
         name="watchlist",
-        description="Gère la Watchlist (alerte rouge sur la fiche sans sanction auto).",
+        description="Manage the Watchlist (red alert on arrival cards without auto-punishment).",
     )
     blacklist_group = app_commands.Group(
         name="blacklist",
-        description="Gère la Blacklist (ban ou kick automatique immédiat à l'arrivée).",
+        description="Manage the Blacklist (automatic immediate ban or kick upon join).",
     )
 
-    @watchlist_group.command(name="add", description="Ajoute une entrée à la Watchlist.")
+    @watchlist_group.command(name="add", description="Add an entry to the Watchlist.")
     @app_commands.describe(
-        match_type="Type de critère",
-        value="ID Discord, mot-clé de pseudo, ou hash d'avatar",
-        reason="Raison de la surveillance",
+        match_type="Match criteria type",
+        value="Discord ID, username keyword, or avatar hash",
+        reason="Reason for watching",
     )
     @app_commands.choices(match_type=_MATCH_TYPE_CHOICES)
     @admin_only_check()
@@ -386,34 +402,34 @@ class ModerationCog(commands.Cog):
             added_by=interaction.user.id,
         )
         await interaction.followup.send(
-            f"🚨 Entrée Watchlist `#{entry_id}` enregistrée : `{match_type.value}` = `{normalized}`\n"
-            f"**Raison :** {reason.strip()}",
+            f"🚨 Watchlist entry `#{entry_id}` saved: `{match_type.value}` = `{normalized}`\n"
+            f"**Reason:** {reason.strip()}",
             ephemeral=True,
         )
 
-    @watchlist_group.command(name="remove", description="Supprime une entrée de la Watchlist.")
-    @app_commands.describe(entry_id="Numéro de l'entrée Watchlist (#ID)")
+    @watchlist_group.command(name="remove", description="Remove an entry from the Watchlist.")
+    @app_commands.describe(entry_id="Watchlist entry ID (#ID)")
     @admin_only_check()
     async def watchlist_remove(self, interaction: discord.Interaction, entry_id: int) -> None:
         removed = await self.bot.db.remove_watch_entry(entry_id, list_type="watchlist")
         if removed:
             await interaction.response.send_message(
-                f"Entrée Watchlist `#{entry_id}` supprimée.",
+                f"Watchlist entry `#{entry_id}` removed.",
                 ephemeral=True,
             )
         else:
             await interaction.response.send_message(
-                f"Aucune entrée Watchlist trouvée avec l'ID `#{entry_id}`.",
+                f"No Watchlist entry found with ID `#{entry_id}`.",
                 ephemeral=True,
             )
 
-    @watchlist_group.command(name="list", description="Liste les entrées actives de la Watchlist.")
+    @watchlist_group.command(name="list", description="List active Watchlist entries.")
     @admin_only_check()
     async def watchlist_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         entries = await self.bot.db.list_watch_entries("watchlist")
         if not entries:
-            await interaction.followup.send("La Watchlist est vide.", ephemeral=True)
+            await interaction.followup.send("The Watchlist is empty.", ephemeral=True)
             return
 
         guild = interaction.guild or self.bot.get_guild(self.bot.config.guild_id)
@@ -424,7 +440,7 @@ class ModerationCog(commands.Cog):
                 if row["match_type"] == "user_id"
                 else f"`{row['match_value']}`"
             )
-            reason = truncate(row.get("reason") or "Aucune raison", 100)
+            reason = truncate(row.get("reason") or "No reason provided", 100)
             lines.append(
                 f"• `#{row['id']}` [`{row['match_type']}`] {val_display} — {reason} ({format_ts(row['created_at'], 'R')})"
             )
@@ -437,12 +453,12 @@ class ModerationCog(commands.Cog):
         )
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @blacklist_group.command(name="add", description="Ajoute une entrée à la Blacklist.")
+    @blacklist_group.command(name="add", description="Add an entry to the Blacklist.")
     @app_commands.describe(
-        match_type="Type de critère",
-        value="ID Discord, mot-clé de pseudo, ou hash d'avatar",
-        reason="Raison (envoyée en anglais dans le MP avant la sanction)",
-        action="Sanction automatique à appliquer (Ban par défaut)",
+        match_type="Match criteria type",
+        value="Discord ID, username keyword, or avatar hash",
+        reason="Reason (sent in the DM before action is taken)",
+        action="Automatic action to apply (Ban by default)",
     )
     @app_commands.choices(match_type=_MATCH_TYPE_CHOICES, action=_BLACKLIST_ACTION_CHOICES)
     @admin_only_check()
@@ -471,35 +487,35 @@ class ModerationCog(commands.Cog):
             added_by=interaction.user.id,
         )
         await interaction.followup.send(
-            f"⛔ Entrée Blacklist `#{entry_id}` enregistrée (`{selected_action}`) : "
+            f"⛔ Blacklist entry `#{entry_id}` saved (`{selected_action}`): "
             f"`{match_type.value}` = `{normalized}`\n"
-            f"**Raison :** {reason.strip()}",
+            f"**Reason:** {reason.strip()}",
             ephemeral=True,
         )
 
-    @blacklist_group.command(name="remove", description="Supprime une entrée de la Blacklist.")
-    @app_commands.describe(entry_id="Numéro de l'entrée Blacklist (#ID)")
+    @blacklist_group.command(name="remove", description="Remove an entry from the Blacklist.")
+    @app_commands.describe(entry_id="Blacklist entry ID (#ID)")
     @admin_only_check()
     async def blacklist_remove(self, interaction: discord.Interaction, entry_id: int) -> None:
         removed = await self.bot.db.remove_watch_entry(entry_id, list_type="blacklist")
         if removed:
             await interaction.response.send_message(
-                f"Entrée Blacklist `#{entry_id}` supprimée.",
+                f"Blacklist entry `#{entry_id}` removed.",
                 ephemeral=True,
             )
         else:
             await interaction.response.send_message(
-                f"Aucune entrée Blacklist trouvée avec l'ID `#{entry_id}`.",
+                f"No Blacklist entry found with ID `#{entry_id}`.",
                 ephemeral=True,
             )
 
-    @blacklist_group.command(name="list", description="Liste les entrées actives de la Blacklist.")
+    @blacklist_group.command(name="list", description="List active Blacklist entries.")
     @admin_only_check()
     async def blacklist_list(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         entries = await self.bot.db.list_watch_entries("blacklist")
         if not entries:
-            await interaction.followup.send("La Blacklist est vide.", ephemeral=True)
+            await interaction.followup.send("The Blacklist is empty.", ephemeral=True)
             return
 
         guild = interaction.guild or self.bot.get_guild(self.bot.config.guild_id)
@@ -510,7 +526,7 @@ class ModerationCog(commands.Cog):
                 if row["match_type"] == "user_id"
                 else f"`{row['match_value']}`"
             )
-            reason = truncate(row.get("reason") or "Aucune raison", 100)
+            reason = truncate(row.get("reason") or "No reason provided", 100)
             lines.append(
                 f"• `#{row['id']}` [`{row['action'].upper()}` · `{row['match_type']}`] "
                 f"{val_display} — {reason} ({format_ts(row['created_at'], 'R')})"
@@ -526,9 +542,9 @@ class ModerationCog(commands.Cog):
 
     @app_commands.command(
         name="inviter",
-        description="Audit complet d'un inviteur (comptes amenés, statuts et taux de fiabilité).",
+        description="Full audit of an inviter (invited accounts, statuses, and reliability rate).",
     )
-    @app_commands.describe(user="Membre ou ID Discord de l'inviteur à auditer")
+    @app_commands.describe(user="Member or Discord ID of the inviter to audit")
     @admin_only_check()
     async def inviter_command(
         self,
@@ -543,17 +559,17 @@ class ModerationCog(commands.Cog):
 
         if not rows:
             await interaction.followup.send(
-                f"Aucun membre enregistré comme ayant été invité par {inviter_label}.",
+                f"No members recorded as invited by {inviter_label}.",
                 ephemeral=True,
             )
             return
 
         status_badges = {
-            "pending": "⏳ En attente",
-            "accepted": "✅ Accepté",
-            "kicked": "👢 Refusé",
-            "banned": "🔨 Banni",
-            "left": "🚪 Parti",
+            "pending": "⏳ Pending",
+            "accepted": "✅ Accepted",
+            "kicked": "👢 Declined",
+            "banned": "🔨 Banned",
+            "left": "🚪 Left",
         }
 
         accepted_cnt = 0
@@ -574,8 +590,8 @@ class ModerationCog(commands.Cog):
 
             if len(lines) < 25:
                 label = await resolve_user_label(self.bot, row["user_id"], guild)
-                badge = status_badges.get(status or "", status or "Inconnu")
-                code_txt = f"`{row['invite_code']}`" if row.get("invite_code") else "code inconnu"
+                badge = status_badges.get(status or "", status or "Unknown")
+                code_txt = f"`{row['invite_code']}`" if row.get("invite_code") else "unknown code"
                 lines.append(
                     f"• {label} — {badge} · {code_txt} ({format_ts(row['last_join_at'], 'R')})"
                 )
@@ -584,25 +600,25 @@ class ModerationCog(commands.Cog):
         reliability = f"{round((accepted_cnt / decided) * 100)}%" if decided > 0 else "N/A"
 
         embed = discord.Embed(
-            title=f"📊 Audit inviteur — {user.name}",
+            title=f"📊 Inviter Audit — {user.name}",
             color=COLOR_WARN if flagged_cnt > 0 else COLOR_INFO,
             timestamp=datetime.now(timezone.utc),
         )
         embed.set_thumbnail(url=user.display_avatar.url)
         embed.add_field(
-            name="Résumé",
+            name="Summary",
             value=(
-                f"**Inviteur :** {inviter_label}\n"
-                f"**Total amenés :** {len(rows)} · **Fiabilité :** {reliability}\n"
-                f"**Acceptés :** {accepted_cnt} · **En attente :** {pending_cnt} · "
-                f"**Refusés/Bannis :** {flagged_cnt}"
+                f"**Inviter:** {inviter_label}\n"
+                f"**Total Invited:** {len(rows)} · **Reliability:** {reliability}\n"
+                f"**Accepted:** {accepted_cnt} · **Pending:** {pending_cnt} · "
+                f"**Declined/Banned:** {flagged_cnt}"
             ),
             inline=False,
         )
         if len(rows) > 25:
-            lines.append(f"*… et {len(rows) - 25} autre(s) compte(s).*")
+            lines.append(f"*… and {len(rows) - 25} more account(s).*")
         embed.add_field(
-            name="Comptes invités",
+            name="Invited Accounts",
             value=truncate("\n".join(lines), 1000),
             inline=False,
         )

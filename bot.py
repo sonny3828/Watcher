@@ -68,13 +68,13 @@ class WatcherBot(commands.Bot):
 
         for ext in EXTENSIONS:
             await self.load_extension(ext)
-            logging.getLogger("watcher.bot").info("Extension chargée : %s", ext)
+            logging.getLogger("watcher.bot").info("Loaded extension: %s", ext)
 
         guild_obj = discord.Object(id=self.config.guild_id)
         self.tree.copy_global_to(guild=guild_obj)
         synced = await self.tree.sync(guild=guild_obj)
         logging.getLogger("watcher.bot").info(
-            "Slash commands synchronisées sur la guild %s (%d commande(s)).",
+            "Synced slash commands to guild %s (%d command(s)).",
             self.config.guild_id,
             len(synced),
         )
@@ -82,7 +82,7 @@ class WatcherBot(commands.Bot):
     async def on_ready(self) -> None:
         assert self.user is not None
         logging.getLogger("watcher.bot").info(
-            "Connecté en tant que %s (ID: %s)", self.user, self.user.id
+            "Logged in as %s (ID: %s)", self.user, self.user.id
         )
 
     async def close(self) -> None:
@@ -97,14 +97,14 @@ async def _on_app_command_error(
     error: app_commands.AppCommandError,
 ) -> None:
     if isinstance(error, app_commands.CheckFailure):
-        message = str(error) or "Vous n'avez pas la permission d'exécuter cette commande."
+        message = str(error) or "You do not have permission to run this command."
     else:
         logging.getLogger("watcher.commands").exception(
-            "Erreur non gérée sur la commande /%s",
+            "Unhandled error on /%s",
             interaction.command.name if interaction.command else "unknown",
             exc_info=error,
         )
-        message = "Une erreur interne est survenue lors de l'exécution de la commande."
+        message = "An internal error occurred while executing the command."
 
     if interaction.response.is_done():
         await interaction.followup.send(message, ephemeral=True)
@@ -119,7 +119,7 @@ async def main() -> None:
     try:
         config = Config.from_env()
     except ConfigError as exc:
-        logger.critical("Erreur de configuration : %s", exc)
+        logger.critical("Configuration error: %s", exc)
         sys.exit(1)
 
     bot = WatcherBot(config)

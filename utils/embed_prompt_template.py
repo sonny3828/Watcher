@@ -14,128 +14,128 @@ def generate_ai_spec_markdown(
     services_sorted = sorted({s.strip() for s in allowed_services if s and s.strip()})
     if services_sorted:
         services_block = "\n".join(
-            f"- `{{{{service_status:{svc}}}}}` (service autorisé : `{svc}`)"
+            f"- `{{{{service_status:{svc}}}}}` (authorized service: `{svc}`)"
             for svc in services_sorted
         )
     else:
         services_block = (
-            "- *Aucun service configuré dans `ALLOWED_MONITORED_SERVICES` pour le moment.*"
+            "- *No services currently configured in `ALLOWED_MONITORED_SERVICES`.*"
         )
 
-    return f"""# Spécification JSON — Moteur d'Embeds & Messages Discord
+    return f"""# JSON Specification — Discord Embed & Message Engine
 
-> **Instruction système pour l'IA :**
-> Ce fichier définit le schéma JSON exact du moteur d'embeds de mon bot Discord. Base-toi sur cette spécification pour répondre à la demande que je vais t'écrire dans le chat.
-> **Génère uniquement un bloc JSON valide** (prêt à être sauvegardé en `.json`) qui respecte strictement ces règles.
-> **Règle d'or :** tu disposes de tout ce catalogue, mais **reste minimaliste** et n'utilise **QUE** les fonctionnalités réellement nécessaires à ma demande (ne rajoute jamais de boutons, de mode `v2`, de `poll`, de `webhook`, de `reactions` ou de `live` si je ne le demande pas ou si ce n'est pas pertinent).
+> **System instruction for the AI:**
+> This file defines the exact JSON schema of my Discord bot's embed engine. Use this specification to answer the request I am about to write in chat.
+> **Output only a single valid JSON code block** (ready to be saved as a `.json` file) that strictly follows these rules.
+> **Golden Rule:** you have access to this entire catalog, but **stay minimalist** and ONLY use the features actually needed for my request (never add buttons, `v2` mode, `poll`, `webhook`, `reactions`, or `live` unless I ask for them or they are strictly relevant).
 
 ---
 
-## 1. Contexte du serveur (injecté automatiquement)
+## 1. Server Context (dynamically injected)
 
-- **ID du serveur (`guild_id`) :** `{guild_id}`
-- **Format des liens internes Discord (salons / messages) :**
-  - Salon : `https://discord.com/channels/{guild_id}/CHANNEL_ID`
-  - Message : `https://discord.com/channels/{guild_id}/CHANNEL_ID/MESSAGE_ID`
-- **Services systemd monitorables (`ALLOWED_MONITORED_SERVICES`) :**
+- **Server ID (`guild_id`):** `{guild_id}`
+- **Internal Discord link format (channels / messages):**
+  - Channel: `https://discord.com/channels/{guild_id}/CHANNEL_ID`
+  - Message: `https://discord.com/channels/{guild_id}/CHANNEL_ID/MESSAGE_ID`
+- **Monitorable systemd services (`ALLOWED_MONITORED_SERVICES`):**
 {services_block}
 
 ---
 
-## 2. Modes de rendu & Règles d'exclusion mutuelle
+## 2. Rendering Modes & Mutual Exclusion Rules
 
-La racine du JSON contient un champ `"mode"` :
-- `"classic"` *(par défaut si omis)* : message Discord standard avec `content`, `embeds` (0 à 10), `poll` optionnel et `components` (jusqu'à 5 `ActionRow`).
-- `"v2"` : Discord Components V2 via `LayoutView` avec une liste `"layout"`.
+The JSON root contains a `"mode"` field:
+- `"classic"` *(default if omitted)*: standard Discord message with `content`, `embeds` (0 to 10), optional `poll`, and `components` (up to 5 `ActionRow`s).
+- `"v2"`: Discord Components V2 via `LayoutView` using a `"layout"` list.
 
-### Règles strictes d'exclusion mutuelle
-1. En `"mode": "v2"`, les champs `content`, `embeds`, `poll` et `components` (racine) sont **INTERDITS**. Tout le texte et la mise en page passent par `layout`.
-2. Un sondage natif (`"poll"`) est **INCOMPATIBLE** avec `"mode": "v2"` ET avec `"webhook"`.
-3. N'invente jamais d'ID de rôle/salon si je ne te les fournis pas : mets un placeholder explicite comme `"REPLACE_WITH_ROLE_ID"` uniquement si un composant interactif l'exige, ou demande-moi si nécessaire. *(Rappel : pour qu'un JSON soit validé par `/embed send`, tous les IDs doivent être des entiers Discord valides.)*
+### Strict Mutual Exclusion Rules
+1. In `"mode": "v2"`, the fields `content`, `embeds`, `poll`, and root `components` are **FORBIDDEN**. All text and layout belong inside `layout`.
+2. A native poll (`"poll"`) is **INCOMPATIBLE** with `"mode": "v2"` AND with `"webhook"`.
+3. Never invent role or channel IDs if I did not provide them: use an explicit placeholder like `"REPLACE_WITH_ROLE_ID"` only when an interactive component requires one, or ask me if needed. *(Note: for `/embed send` validation to pass, all IDs must be valid Discord integer snowflakes.)*
 
 ---
 
-## 3. Mode `"classic"` (Embeds + Sondages natifs)
+## 3. `"classic"` Mode (Embeds + Native Polls)
 
-### Limites Discord strictes (validées avant envoi)
-- `content` : max **2000** caractères (ou `null`).
-- `embeds` : **0 à 10** embeds par message.
-- Par embed :
-  - `title` : max **256** caractères
-  - `description` : max **4096** caractères
-  - `fields` : max **25** champs (`name` max **256**, `value` max **1024**, `inline`: `true`/`false`)
-  - `author.name` : max **256** caractères
-  - `footer.text` : max **2048** caractères
-  - **Total cumulé** (`title` + `description` + `author.name` + `footer.text` + tous les `fields.name/value`) : max **6000** caractères par embed ET au total sur le message.
-- `components` : max **5** `ActionRow` (1 menu déroulant occupe 1 ligne entière ; max 5 boutons par ligne ; `row` de `0` à `4`).
+### Strict Discord Limits (validated pre-send)
+- `content`: max **2000** characters (or `null`).
+- `embeds`: **0 to 10** embeds per message.
+- Per embed:
+  - `title`: max **256** characters
+  - `description`: max **4096** characters
+  - `fields`: max **25** fields (`name` max **256**, `value` max **1024**, `inline`: `true`/`false`)
+  - `author.name`: max **256** characters
+  - `footer.text`: max **2048** characters
+  - **Cumulative total** (`title` + `description` + `author.name` + `footer.text` + all `fields.name/value`): max **6000** characters per embed AND across the entire message.
+- `components`: max **5** `ActionRow`s (1 select menu takes 1 full row; max 5 buttons per row; `row` from `0` to `4`).
 
-### Schéma complet `"classic"`
+### Full `"classic"` Schema
 ```json
 {{
   "mode": "classic",
   "content": null,
   "embeds": [
     {{
-      "title": "Titre de l'embed",
-      "url": "https://exemple.com",
-      "description": "Texte principal avec Markdown Discord.",
+      "title": "Embed Title",
+      "url": "https://example.com",
+      "description": "Main body text with Discord Markdown.",
       "color": "#7C3AED",
       "timestamp": "now",
       "author": {{
-        "name": "Nom de l'auteur",
-        "url": "https://exemple.com",
-        "icon_url": "https://exemple.com/avatar.png"
+        "name": "Author Name",
+        "url": "https://example.com",
+        "icon_url": "https://example.com/avatar.png"
       }},
       "thumbnail": {{
         "url": "attachment://logo.png"
       }},
       "image": {{
-        "url": "https://exemple.com/banniere.png"
+        "url": "https://example.com/banner.png"
       }},
       "fields": [
-        {{ "name": "Champ 1", "value": "Valeur 1", "inline": true }},
-        {{ "name": "Champ 2", "value": "Valeur 2", "inline": true }}
+        {{ "name": "Field 1", "value": "Value 1", "inline": true }},
+        {{ "name": "Field 2", "value": "Value 2", "inline": true }}
       ],
       "footer": {{
-        "text": "Pied de page sobre",
-        "icon_url": "https://exemple.com/icon.png"
+        "text": "Clean footer text",
+        "icon_url": "https://example.com/icon.png"
       }}
     }}
   ]
 }}
 ```
-- `color` : code hexadécimal `"#7C3AED"` ou entier décimal (`8142573`).
-- `timestamp` : `"now"` (heure actuelle UTC) ou chaîne ISO8601 (`"2026-06-01T12:00:00Z"`).
-- `attachment://nom.ext` : utilisable dans `thumbnail.url`, `image.url`, `author.icon_url`, `footer.icon_url` (l'admin joint le fichier lors de `/embed send` / `preview` / `edit`).
+- `color`: hex string `"#7C3AED"` or decimal integer (`8142573`).
+- `timestamp`: `"now"` (current UTC time) or ISO8601 string (`"2026-06-01T12:00:00Z"`).
+- `attachment://name.ext`: supported in `thumbnail.url`, `image.url`, `author.icon_url`, `footer.icon_url` (attached during `/embed send` / `preview` / `edit`).
 
-### Sondage natif Discord (`poll`, optionnel en `"classic"`, sans `"webhook"`)
+### Native Discord Poll (`poll`, optional in `"classic"`, incompatible with `"webhook"`)
 ```json
 {{
   "mode": "classic",
   "poll": {{
-    "question": "Question du sondage (max 300 car.)",
+    "question": "Poll question (max 300 chars)",
     "duration_hours": 24,
     "multiple": false,
     "answers": [
-      {{ "text": "Option A (max 55 car.)", "emoji": "✅" }},
+      {{ "text": "Option A (max 55 chars)", "emoji": "✅" }},
       {{ "text": "Option B", "emoji": "❌" }}
     ]
   }}
 }}
 ```
-- `duration_hours` : entier de `1` à `768` (défaut `24`).
-- `answers` : `1` à `10` réponses (`text` <= 55 car., `emoji` optionnel).
+- `duration_hours`: integer from `1` to `768` (default `24`).
+- `answers`: `1` to `10` options (`text` <= 55 chars, `emoji` optional).
 
 ---
 
-## 4. Mode `"v2"` (Discord Components V2 — `LayoutView`)
+## 4. `"v2"` Mode (Discord Components V2 — `LayoutView`)
 
-### Limites Discord Components V2
-- Maximum **40** composants au total (y compris les enfants imbriqués).
-- Total cumulé de texte dans les blocs `text` : max **4000** caractères.
-- Un `container` ne peut pas contenir un autre `container`.
+### Discord Components V2 Limits
+- Maximum **40** total components (including nested children).
+- Cumulative text across all `text` blocks: max **4000** characters.
+- A `container` cannot be nested inside another `container`.
 
-### Catalogue complet des blocs `"layout"`
+### Complete `"layout"` Block Catalog
 ```json
 {{
   "mode": "v2",
@@ -147,7 +147,7 @@ La racine du JSON contient un champ `"mode"` :
       "children": [
         {{
           "type": "text",
-          "content": "# Titre principal\n-# Sous-titre discret\nParagraphe Markdown."
+          "content": "# Main Title\n-# Subtle subtitle\nMarkdown paragraph."
         }},
         {{
           "type": "separator",
@@ -157,13 +157,13 @@ La racine du JSON contient un champ `"mode"` :
         {{
           "type": "section",
           "texts": [
-            "### Bloc avec accessoire à droite",
-            "Ligne 2 (1 à 3 textes max par section)"
+            "### Section with right accessory",
+            "Line 2 (1 to 3 text items max per section)"
           ],
           "accessory": {{
             "type": "thumbnail",
-            "url": "https://exemple.com/thumb.png",
-            "description": "Texte alternatif",
+            "url": "https://example.com/thumb.png",
+            "description": "Alt text",
             "spoiler": false
           }}
         }},
@@ -171,8 +171,8 @@ La racine du JSON contient un champ `"mode"` :
           "type": "gallery",
           "items": [
             {{
-              "url": "https://exemple.com/img1.png",
-              "description": "Légende optionnelle",
+              "url": "https://example.com/img1.png",
+              "description": "Optional caption",
               "spoiler": false
             }}
           ]
@@ -190,7 +190,7 @@ La racine du JSON contient un champ `"mode"` :
               "style": "link",
               "action": "link",
               "label": "Documentation",
-              "url": "https://exemple.com"
+              "url": "https://example.com"
             }}
           ]
         }}
@@ -199,20 +199,20 @@ La racine du JSON contient un champ `"mode"` :
   ]
 }}
 ```
-- `section.accessory` : soit `"type": "thumbnail"`, soit `"type": "button"` (avec n'importe quelle action bouton valide ci-dessous).
-- `separator.spacing` : `"small"` ou `"large"`.
-- `gallery.items` : `1` à `10` médias.
-- `file.media` : doit obligatoirement commencer par `"attachment://"`.
+- `section.accessory`: either `"type": "thumbnail"` or `"type": "button"` (with any valid button action below).
+- `separator.spacing`: `"small"` or `"large"`.
+- `gallery.items`: `1` to `10` media items.
+- `file.media`: must start with `"attachment://"`.
 
 ---
 
-## 5. Options globales de publication (`classic` et `v2`)
+## 5. Global Publishing Options (`classic` and `v2`)
 
 ```json
 {{
   "webhook": {{
-    "name": "Nom personnalisé",
-    "avatar_url": "https://exemple.com/avatar.png"
+    "name": "Custom Display Name",
+    "avatar_url": "https://example.com/avatar.png"
   }},
   "reactions": ["✅", "❌", "<:custom:123456789012345678>"],
   "silent": false,
@@ -223,124 +223,124 @@ La racine du JSON contient un champ `"mode"` :
   }}
 }}
 ```
-- `allowed_mentions.everyone` vaut `false` par défaut par sécurité.
-- `silent: true` désactive la notification push.
+- `allowed_mentions.everyone` defaults to `false` for safety.
+- `silent: true` suppresses push notifications.
 
 ---
 
-## 6. Composants interactifs persistants
-*(Placés dans `"components": [...]` en `classic`, ou dans `"action_row.components"` / `"section.accessory"` en `v2`)*
+## 6. Persistent Interactive Components
+*(Placed inside `"components": [...]` in `classic`, or inside `"action_row.components"` / `"section.accessory"` in `v2`)*
 
-Tous les composants interactifs acceptent `"required_role_id": "123456789012345678"` (optionnel : restreint l'usage aux membres possédant ce rôle).
+All interactive components accept an optional `"required_role_id": "123456789012345678"` (restricts usage to members holding that role).
 
-### A. Boutons (`"type": "button"`)
-Propriétés communes : `style` (`"link"`, `"primary"`, `"secondary"`, `"success"`, `"danger"`), `label` (max 80), `emoji` (optionnel), `row` (`0..4`, `classic` uniquement), `required_role_id` (optionnel).
+### A. Buttons (`"type": "button"`)
+Common properties: `style` (`"link"`, `"primary"`, `"secondary"`, `"success"`, `"danger"`), `label` (max 80), `emoji` (optional), `row` (`0..4`, `classic` only), `required_role_id` (optional).
 
-1. **Lien (`"action": "link"`, impose `"style": "link"`) :**
+1. **Link (`"action": "link"`, requires `"style": "link"`):**
    ```json
-   {{ "type": "button", "style": "link", "action": "link", "label": "Ouvrir", "url": "https://exemple.com" }}
+   {{ "type": "button", "style": "link", "action": "link", "label": "Open", "url": "https://example.com" }}
    ```
-2. **Toggle Rôle (`"action": "toggle_role"`) :**
+2. **Toggle Role (`"action": "toggle_role"`):**
    ```json
    {{ "type": "button", "style": "primary", "action": "toggle_role", "label": "Notifications", "role_id": "123456789012345678" }}
    ```
-3. **Sous-embed éphémère (`"action": "ephemeral_embed"`) :**
+3. **Ephemeral Sub-Embed (`"action": "ephemeral_embed"`):**
    ```json
    {{
      "type": "button",
      "style": "secondary",
      "action": "ephemeral_embed",
-     "label": "Détails",
-     "payload_embed": {{ "title": "Informations", "description": "Visible uniquement par vous.", "color": "#3B82F6" }}
+     "label": "Details",
+     "payload_embed": {{ "title": "Information", "description": "Visible only to you.", "color": "#3B82F6" }}
    }}
    ```
-4. **Formulaire Modal (`"action": "modal"`) :**
+4. **Modal Form (`"action": "modal"`):**
    ```json
    {{
      "type": "button",
      "style": "success",
      "action": "modal",
-     "label": "Postuler",
-     "title": "Candidature",
+     "label": "Apply",
+     "title": "Application",
      "target_channel_id": "123456789012345678",
      "modal_fields": [
-       {{ "label": "Pseudo", "style": "short", "placeholder": "Votre pseudo", "required": true, "max_length": 50 }},
-       {{ "label": "Motivations", "style": "paragraph", "required": true, "max_length": 1000 }}
+       {{ "label": "Username", "style": "short", "placeholder": "Your handle", "required": true, "max_length": 50 }},
+       {{ "label": "Motivation", "style": "paragraph", "required": true, "max_length": 1000 }}
      ]
    }}
    ```
-   *(1 à 5 champs dans `modal_fields` ; `style`: `"short"` ou `"paragraph"`.)*
-5. **Création de fil privé (`"action": "create_thread"`) :**
+   *(1 to 5 fields in `modal_fields`; `style`: `"short"` or `"paragraph"`.)*
+5. **Private Thread Creation (`"action": "create_thread"`):**
    ```json
    {{
      "type": "button",
      "style": "primary",
      "action": "create_thread",
-     "label": "Ouvrir un ticket",
+     "label": "Open Ticket",
      "parent_channel_id": "123456789012345678",
      "thread_name": "ticket-{{{{username}}}}",
      "staff_role_ids": ["123456789012345678"],
-     "close_button_label": "Fermer / Archiver le fil",
-     "welcome_embed": {{ "title": "Support", "description": "Expliquez votre demande ici.", "color": "#7C3AED" }}
+     "close_button_label": "Close / Archive Thread",
+     "welcome_embed": {{ "title": "Support", "description": "Describe your request here.", "color": "#7C3AED" }}
    }}
    ```
-   *(Anti-doublon actif automatique par utilisateur et par bouton.)*
+   *(Automatic active duplicate-thread prevention per user and per button.)*
 
-### B. Menus déroulants texte (`"type": "select"`)
-1. **Sélection de rôles (`"action": "role_select"`) :**
+### B. Text Select Menus (`"type": "select"`)
+1. **Role Selector (`"action": "role_select"`):**
    ```json
    {{
      "type": "select",
      "action": "role_select",
      "exclusive": true,
-     "placeholder": "Choisissez votre rôle...",
+     "placeholder": "Choose your role...",
      "min_values": 1,
      "max_values": 1,
      "options": [
-       {{ "label": "Option 1", "value": "opt1", "description": "Courte description", "emoji": "🔹", "role_id": "123456789012345678" }}
+       {{ "label": "Option 1", "value": "opt1", "description": "Short description", "emoji": "🔹", "role_id": "123456789012345678" }}
      ]
    }}
    ```
-2. **Menu FAQ / Wiki (`"action": "info_select"`) :**
+2. **FAQ / Wiki Menu (`"action": "info_select"`):**
    ```json
    {{
      "type": "select",
      "action": "info_select",
-     "placeholder": "Consulter une rubrique...",
+     "placeholder": "Browse a topic...",
      "min_values": 1,
      "max_values": 1,
      "options": [
        {{
-         "label": "Règlement",
+         "label": "Rules",
          "value": "rules",
-         "description": "Résumé des règles",
-         "payload_embed": {{ "title": "Règlement", "description": "...", "color": "#7C3AED" }}
+         "description": "Summary of the rules",
+         "payload_embed": {{ "title": "Rules", "description": "...", "color": "#7C3AED" }}
        }}
      ]
    }}
    ```
 
-### C. Sélecteurs natifs Discord
-Types supportés : `"user_select"`, `"channel_select"` (option `"channel_types": ["text", "voice", "forum"]`), `"role_select_native"`, `"mentionable_select"`.
-Actions : `"log_selection"` (nécessite `target_channel_id` + optionnel `confirm_message`) ou `"ephemeral_ack"` (`confirm_message`, supporte `{{{{selection}}}}`).
+### C. Native Discord Selectors
+Supported types: `"user_select"`, `"channel_select"` (optional `"channel_types": ["text", "voice", "forum"]`), `"role_select_native"`, `"mentionable_select"`.
+Actions: `"log_selection"` (requires `target_channel_id` + optional `confirm_message`) or `"ephemeral_ack"` (`confirm_message`, supports `{{{{selection}}}}`).
 ```json
 {{
   "type": "channel_select",
   "action": "log_selection",
   "target_channel_id": "123456789012345678",
   "channel_types": ["text", "forum"],
-  "placeholder": "Sélectionnez un salon...",
+  "placeholder": "Select a channel...",
   "min_values": 1,
   "max_values": 2,
-  "confirm_message": "Sélection transmise."
+  "confirm_message": "Selection submitted."
 }}
 ```
 
 ---
 
-## 7. Variables dynamiques & Live Update (`"live"`)
+## 7. Dynamic Variables & Live Update (`"live"`)
 
-À n'utiliser **que** pour des panneaux de monitoring ou compteurs actualisés automatiquement :
+Use **only** for monitoring dashboards or live counters that update automatically:
 ```json
 {{
   "live": {{
@@ -352,24 +352,24 @@ Actions : `"log_selection"` (nécessite `target_channel_id` + optionnel `confirm
   }}
 }}
 ```
-- `interval_seconds` : >= 30 (recommandé : `120`).
-- Variables utilisables dans n'importe quel champ texte :
-  - `{{{{service_status:NOM_SERVICE}}}}` -> `"OPERATIONAL"` ou `"OFFLINE"` (fait basculer la couleur du 1er embed ou 1er `container` V2 sur `colors.inactive` si un service est `OFFLINE`).
-  - `{{{{last_sync}}}}` -> horodatage relatif Discord `<t:UNIX:R>`.
-  - `{{{{member_count}}}}` -> nombre de membres du serveur.
-  - `{{{{boost_count}}}}` -> nombre de boosts du serveur.
-  - `{{{{vps_cpu}}}}` -> charge CPU (ex: `14%`).
-  - `{{{{vps_ram}}}}` -> utilisation RAM (ex: `42%`).
+- `interval_seconds`: >= 30 (recommended: `120`).
+- Variables supported in any text field:
+  - `{{{{service_status:SERVICE_NAME}}}}` -> `"OPERATIONAL"` or `"OFFLINE"` (automatically switches the 1st embed or 1st V2 `container` color to `colors.inactive` if any service is `OFFLINE`).
+  - `{{{{last_sync}}}}` -> Discord relative timestamp `<t:UNIX:R>`.
+  - `{{{{member_count}}}}` -> server member count.
+  - `{{{{boost_count}}}}` -> server boost count.
+  - `{{{{vps_cpu}}}}` -> CPU usage (e.g. `14%`).
+  - `{{{{vps_ram}}}}` -> RAM usage (e.g. `42%`).
 
 ---
 
-## 8. Consignes de design (à appliquer systématiquement)
+## 8. Design Guidelines (apply consistently)
 
-- **Style sobre, structuré et moderne** : privilégier la lisibilité, les espaces blancs et une hiérarchie visuelle claire.
-- **Zéro surcharge d'emojis** : utiliser au maximum 1 emoji discret là où il apporte du sens (jamais de guirlandes d'emojis).
-- **Subtilités Markdown Discord** :
-  - Titres hiérarchiques en V2 / descriptions : `# Titre`, `### Sous-section`, `-# Note discrète ou métadonnée`.
-  - Citations `>` pour mettre en valeur une règle, un avertissement ou une info clé.
-  - Blocs de code ```` ```yaml ```` ou ```` ```diff ```` pour les statuts techniques, logs ou comparatifs.
-  - Champs côte à côte en `classic` via `"inline": true` pour des fiches compactes et équilibrées.
+- **Clean, structured, modern aesthetic**: prioritize readability, whitespace, and clear visual hierarchy.
+- **No emoji clutter**: use at most 1 subtle emoji where meaningful (never emoji chains).
+- **Discord Markdown craft**:
+  - Hierarchical headings in V2 / descriptions: `# Title`, `### Subsection`, `-# Subtle footnote or metadata`.
+  - Blockquotes `>` to highlight key rules, warnings, or callouts.
+  - ```` ```yaml ```` or ```` ```diff ```` code blocks for technical statuses, logs, or comparisons.
+  - Side-by-side fields in `classic` via `"inline": true` for compact, balanced layouts.
 """

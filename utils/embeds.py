@@ -18,17 +18,20 @@ COLOR_INFO = discord.Color.from_rgb(52, 152, 219)      # Bleu OSINT / info
 COLOR_WARN = discord.Color.from_rgb(230, 126, 34)      # Orange log
 
 _RISK_BADGE = {
-    "Faible": "🟢 Faible",
-    "Modéré": "🟠 Modéré",
-    "Élevé": "🔴 Élevé",
+    "Low": "🟢 Low",
+    "Moderate": "🟠 Moderate",
+    "High": "🔴 High",
+    "Faible": "🟢 Low",
+    "Modéré": "🟠 Moderate",
+    "Élevé": "🔴 High",
 }
 
 _STATUS_STYLE = {
-    "pending": (COLOR_PENDING, "⏳ En attente"),
-    "accepted": (COLOR_ACCEPTED, "✅ Accepté"),
-    "kicked": (COLOR_KICKED, "👢 Refusé (Kick)"),
-    "banned": (COLOR_BANNED, "🔨 Banni"),
-    "left": (COLOR_LEFT, "🚪 A quitté avant validation"),
+    "pending": (COLOR_PENDING, "⏳ Pending"),
+    "accepted": (COLOR_ACCEPTED, "✅ Accepted"),
+    "kicked": (COLOR_KICKED, "👢 Declined (Kick)"),
+    "banned": (COLOR_BANNED, "🔨 Banned"),
+    "left": (COLOR_LEFT, "🚪 Left before review"),
 }
 
 
@@ -58,7 +61,7 @@ def build_gatekeeper_embed(
     user_label = format_user_searchable(user)
 
     embed = discord.Embed(
-        title=f"Demande #{request_id} — {user.name}",
+        title=f"Request #{request_id} — {user.name}",
         color=color,
         timestamp=datetime.fromtimestamp(created_at, tz=timezone.utc)
         if created_at
@@ -66,23 +69,23 @@ def build_gatekeeper_embed(
     )
     embed.set_thumbnail(url=user.display_avatar.url)
 
-    # Identité & Compte (compact sur 2 blocs inline)
-    avatar_note = "Avatar par défaut Discord" if user.avatar is None else "Avatar personnalisé"
+    # Identity & Account (compact 2 inline fields)
+    avatar_note = "Default Discord avatar" if user.avatar is None else "Custom avatar"
     badges = format_public_flags(user.public_flags)
-    badges_str = ", ".join(badges) if badges else "Aucun"
+    badges_str = ", ".join(badges) if badges else "None"
 
     embed.add_field(
-        name="Compte",
+        name="Account",
         value=(
             f"{user_label}\n"
-            f"Avatar : {avatar_note}\n"
-            f"Badges : {badges_str}"
+            f"Avatar: {avatar_note}\n"
+            f"Badges: {badges_str}"
         ),
         inline=True,
     )
 
     embed.add_field(
-        name="Création du compte",
+        name="Account Created",
         value=(
             f"{format_ts(user.created_at, 'F')}\n"
             f"({format_ts(user.created_at, 'R')})"
@@ -90,68 +93,68 @@ def build_gatekeeper_embed(
         inline=True,
     )
 
-    # Invitation & Historique interne
+    # Invite & Internal History
     if invite_code and inviter_id:
         resolved_inviter = inviter_label or format_user_searchable(user_id=inviter_id)
-        invite_line = f"`{invite_code}` par {resolved_inviter}"
+        invite_line = f"`{invite_code}` by {resolved_inviter}"
     elif invite_code:
-        invite_line = f"`{invite_code}` (inviteur inconnu)"
+        invite_line = f"`{invite_code}` (unknown inviter)"
     else:
-        invite_line = "Inconnue / Lien personnalisé"
+        invite_line = "Unknown / Custom vanity link"
 
     if inviter_flagged > 0:
-        invite_line += f"\n⚠️ Inviteur lié à **{inviter_flagged}** compte(s) refusé(s)/banni(s)"
+        invite_line += f"\n⚠️ Inviter linked to **{inviter_flagged}** declined/banned account(s)"
 
     joins = history_summary.get("joins", 0)
     leaves = history_summary.get("leaves", 0)
     kicks = history_summary.get("kicks", 0)
     bans = history_summary.get("bans", 0)
     if joins <= 1 and leaves == 0 and kicks == 0 and bans == 0:
-        history_line = "Première venue connue"
+        history_line = "First known visit"
     else:
         history_line = (
-            f"{joins} arrivée(s) · {leaves} départ(s) · "
-            f"{kicks} refus · {bans} ban(s)"
+            f"{joins} join(s) · {leaves} leave(s) · "
+            f"{kicks} declined · {bans} ban(s)"
         )
 
     risk_display = _RISK_BADGE.get(risk_level, risk_level)
     reasons_text = f" ({', '.join(risk_reasons)})" if risk_reasons else ""
 
     embed.add_field(
-        name="Analyse & Traçabilité",
+        name="Analysis & Traceability",
         value=(
-            f"**Risque :** {risk_display}{reasons_text}\n"
-            f"**Invitation :** {invite_line}\n"
-            f"**Historique :** {history_line}"
+            f"**Risk:** {risk_display}{reasons_text}\n"
+            f"**Invite:** {invite_line}\n"
+            f"**History:** {history_line}"
         ),
         inline=False,
     )
 
     if alerts:
         embed.add_field(
-            name="🚨 Alertes (Watchlist / Alt-Check)",
+            name="🚨 Alerts (Watchlist / Alt-Check)",
             value=truncate("\n".join(f"• {a}" for a in alerts), 950),
             inline=False,
         )
 
-    # Statut
+    # Status
     status_lines = [status_label]
     if handled_by:
         resolved_actor = handled_by_label or format_user_searchable(user_id=handled_by)
-        status_lines[0] += f" par {resolved_actor}"
+        status_lines[0] += f" by {resolved_actor}"
     if duration:
-        status_lines.append(f"**Durée :** {duration}")
+        status_lines.append(f"**Duration:** {duration}")
     if reason:
-        status_lines.append(f"**Raison :** {truncate(reason, 400)}")
+        status_lines.append(f"**Reason:** {truncate(reason, 400)}")
     if dm_status:
-        status_lines.append(f"**MP :** {dm_status}")
+        status_lines.append(f"**DM:** {dm_status}")
 
-    embed.add_field(name="Statut", value="\n".join(status_lines), inline=False)
+    embed.add_field(name="Status", value="\n".join(status_lines), inline=False)
 
     if note:
-        embed.add_field(name="📝 Note admin", value=truncate(note, 500), inline=False)
+        embed.add_field(name="📝 Admin Note", value=truncate(note, 500), inline=False)
 
-    embed.set_footer(text=f"User ID: {user.id} • Demande #{request_id}")
+    embed.set_footer(text=f"User ID: {user.id} • Request #{request_id}")
     return embed
 
 
@@ -168,7 +171,7 @@ def build_invite_log_embed(
     """Compact log embed for invite create/delete."""
     is_create = action == "create"
     embed = discord.Embed(
-        title="🔗 Invitation créée" if is_create else "🗑️ Invitation supprimée",
+        title="🔗 Invite Created" if is_create else "🗑️ Invite Deleted",
         color=COLOR_INFO if is_create else COLOR_WARN,
         timestamp=datetime.now(timezone.utc),
     )
@@ -177,16 +180,16 @@ def build_invite_log_embed(
     elif inviter_label:
         inviter_str = inviter_label
     else:
-        inviter_str = "Inconnu"
-    lines = [f"**Code :** `{code}`", f"**Créateur :** {inviter_str}"]
+        inviter_str = "Unknown"
+    lines = [f"**Code:** `{code}`", f"**Creator:** {inviter_str}"]
     if channel is not None:
-        lines.append(f"**Salon :** {channel.mention}")
+        lines.append(f"**Channel:** {channel.mention}")
     if max_uses is not None:
-        lines.append(f"**Max utilisations :** {max_uses if max_uses > 0 else 'Illimité'}")
+        lines.append(f"**Max Uses:** {max_uses if max_uses > 0 else 'Unlimited'}")
     if expires_at is not None:
-        lines.append(f"**Expire :** {format_ts(expires_at, 'R')} ({format_ts(expires_at, 'F')})")
+        lines.append(f"**Expires:** {format_ts(expires_at, 'R')} ({format_ts(expires_at, 'F')})")
     elif is_create:
-        lines.append("**Expire :** Jamais")
+        lines.append("**Expires:** Never")
 
     embed.description = "\n".join(lines)
     return embed
@@ -200,7 +203,7 @@ def build_member_join_log_embed(
 ) -> discord.Embed:
     """Compact log embed when a member joins."""
     embed = discord.Embed(
-        title="📥 Arrivée d'un membre",
+        title="📥 Member Joined",
         color=COLOR_ACCEPTED,
         timestamp=datetime.now(timezone.utc),
     )
@@ -213,18 +216,18 @@ def build_member_join_log_embed(
 
     if code and inviter_id:
         resolved_inviter = inviter_label or format_user_searchable(user_id=inviter_id)
-        inv_text = f"`{code}` par {resolved_inviter}"
+        inv_text = f"`{code}` by {resolved_inviter}"
         if uses is not None:
-            inv_text += f" — {uses} utilisation(s)"
+            inv_text += f" — {uses} use(s)"
     elif source == "vanity":
-        inv_text = f"URL personnalisée (`{code or 'vanity'}`)"
+        inv_text = f"Vanity URL (`{code or 'vanity'}`)"
     else:
-        inv_text = "Inconnue / Lien personnalisé"
+        inv_text = "Unknown / Custom link"
 
     embed.description = (
-        f"**Membre :** {format_user_searchable(member)}\n"
-        f"**Compte créé :** {format_ts(member.created_at, 'R')} ({format_ts(member.created_at, 'F')})\n"
-        f"**Invitation :** {inv_text}"
+        f"**Member:** {format_user_searchable(member)}\n"
+        f"**Account Created:** {format_ts(member.created_at, 'R')} ({format_ts(member.created_at, 'F')})\n"
+        f"**Invite:** {inv_text}"
     )
     return embed
 
@@ -236,15 +239,15 @@ def build_member_leave_log_embed(
 ) -> discord.Embed:
     """Compact log embed when a member leaves."""
     embed = discord.Embed(
-        title="📤 Départ d'un membre",
+        title="📤 Member Left",
         color=COLOR_LEFT,
         timestamp=datetime.now(timezone.utc),
     )
     embed.set_thumbnail(url=member.display_avatar.url)
     embed.description = (
-        f"**Membre :** {format_user_searchable(member)}\n"
-        f"**Temps passé :** {duration_text}\n"
-        f"**Rôles :** {roles_text}"
+        f"**Member:** {format_user_searchable(member)}\n"
+        f"**Time in server:** {duration_text}\n"
+        f"**Roles:** {roles_text}"
     )
     return embed
 
@@ -259,26 +262,26 @@ def build_unban_log_embed(
     actor_label: str | None = None,
 ) -> discord.Embed:
     """Compact log embed for temp-ban expiration or manual unban."""
-    title = "🔓 Débannissement automatique" if automatic else "🔓 Débannissement manuel"
+    title = "🔓 Automatic Unban" if automatic else "🔓 Manual Unban"
     embed = discord.Embed(
         title=title,
         color=COLOR_INFO,
         timestamp=datetime.now(timezone.utc),
     )
     resolved_target = target_label or format_user_searchable(user_id=user_id)
-    lines = [f"**Utilisateur :** {resolved_target}"]
+    lines = [f"**User:** {resolved_target}"]
     if actor_id or actor_label:
         resolved_actor = actor_label or format_user_searchable(user_id=actor_id)
-        lines.append(f"**Par :** {resolved_actor}")
-    lines.append(f"**Raison :** {reason}")
+        lines.append(f"**By:** {resolved_actor}")
+    lines.append(f"**Reason:** {reason}")
     embed.description = "\n".join(lines)
     return embed
 
 
 _PROFILE_FIELD_LABELS = {
     "username": "Username",
-    "global_name": "Nom d'affichage",
-    "nick": "Pseudo serveur",
+    "global_name": "Display Name",
+    "nick": "Server Nickname",
     "avatar": "Avatar",
 }
 
@@ -291,21 +294,21 @@ def build_profile_change_embed(
 ) -> discord.Embed:
     """Compact log embed for username / global_name / nickname / avatar changes."""
     embed = discord.Embed(
-        title="🪪 Changement d'identité détecté",
+        title="🪪 Identity Change Detected",
         color=COLOR_INFO,
         timestamp=datetime.now(timezone.utc),
     )
     embed.set_thumbnail(url=new_avatar_url or user.display_avatar.url)
 
-    lines = [f"**Membre :** {format_user_searchable(user)}"]
+    lines = [f"**Member:** {format_user_searchable(user)}"]
     for field, old_val, new_val in changes:
         label = _PROFILE_FIELD_LABELS.get(field, field)
-        old_txt = old_val or "*Aucun*"
-        new_txt = new_val or "*Aucun*"
+        old_txt = old_val or "*None*"
+        new_txt = new_val or "*None*"
         if field == "avatar":
-            old_txt = f"`{old_val}`" if old_val else "*Défaut*"
-            new_txt = f"`{new_val}`" if new_val else "*Défaut*"
-        lines.append(f"• **{label} :** {old_txt} → {new_txt}")
+            old_txt = f"`{old_val}`" if old_val else "*Default*"
+            new_txt = f"`{new_val}`" if new_val else "*Default*"
+        lines.append(f"• **{label}:** {old_txt} → {new_txt}")
 
     embed.description = truncate("\n".join(lines), 3900)
     return embed
@@ -321,7 +324,7 @@ def build_watch_alert_embed(
 ) -> discord.Embed:
     """Compact alert embed when a user matches Watchlist or Blacklist."""
     has_blacklist = any(m["list_type"] == "blacklist" for m in matches)
-    title = "⛔ Alerte Blacklist" if has_blacklist else "🚨 Alerte Watchlist"
+    title = "⛔ Blacklist Alert" if has_blacklist else "🚨 Watchlist Alert"
     color = COLOR_BANNED if has_blacklist else COLOR_WARN
 
     embed = discord.Embed(
@@ -332,25 +335,25 @@ def build_watch_alert_embed(
     embed.set_thumbnail(url=user.display_avatar.url)
 
     lines = [
-        f"**Compte :** {format_user_searchable(user)}",
-        f"**Contexte :** {context}",
+        f"**Account:** {format_user_searchable(user)}",
+        f"**Context:** {context}",
     ]
     if action_taken:
-        lines.append(f"**Action automatique :** {action_taken}")
+        lines.append(f"**Automatic Action:** {action_taken}")
     if dm_status:
-        lines.append(f"**MP :** {dm_status}")
+        lines.append(f"**DM:** {dm_status}")
 
     match_lines: list[str] = []
     for m in matches[:8]:
         badge = "Blacklist" if m["list_type"] == "blacklist" else "Watchlist"
-        reason = m.get("reason") or "Aucune raison"
+        reason = m.get("reason") or "No reason provided"
         match_lines.append(
             f"• `#{m['id']}` [{badge}] `{m['match_type']}` = `{m['match_value']}` — {truncate(reason, 120)}"
         )
 
     embed.description = "\n".join(lines)
     embed.add_field(
-        name="Correspondance(s)",
+        name="Match(es)",
         value=truncate("\n".join(match_lines), 1000),
         inline=False,
     )

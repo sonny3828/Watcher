@@ -98,7 +98,7 @@ class EmbedValidationError(ValueError):
     def format_discord(self, max_items: int = 12) -> str:
         lines = [f"• {err}" for err in self.errors[:max_items]]
         if len(self.errors) > max_items:
-            lines.append(f"• ... et {len(self.errors) - max_items} autre(s) erreur(s).")
+            lines.append(f"• ... and {len(self.errors) - max_items} more error(s).")
         return "\n".join(lines)
 
 
@@ -133,17 +133,17 @@ def parse_json_bytes(raw: bytes) -> dict[str, Any]:
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise EmbedValidationError(f"Fichier JSON illisible (encodage UTF-8 invalide : {exc}).") from exc
+        raise EmbedValidationError(f"Unreadable JSON file (invalid UTF-8 encoding: {exc}).") from exc
 
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as exc:
         raise EmbedValidationError(
-            f"JSON invalide à la ligne {exc.lineno}, colonne {exc.colno} : {exc.msg}."
+            f"Invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}."
         ) from exc
 
     if not isinstance(parsed, dict):
-        raise EmbedValidationError("La racine du fichier JSON doit être un objet `{ ... }`.")
+        raise EmbedValidationError("The root of the JSON file must be an object `{ ... }`.")
     return parsed
 
 
@@ -183,21 +183,21 @@ def parse_color(value: Any, *, context: str = "color") -> discord.Color | None:
     if value is None:
         return None
     if isinstance(value, bool):
-        raise EmbedValidationError(f"`{context}` doit être un entier ou un code hexadécimal (ex: `#7C3AED`).")
+        raise EmbedValidationError(f"`{context}` must be an integer or hex code (e.g. `#7C3AED`).")
     if isinstance(value, int):
         if not (0 <= value <= 0xFFFFFF):
             raise EmbedValidationError(
-                f"`{context}` entier hors limites (attendu entre 0 et 16777215, reçu {value})."
+                f"`{context}` integer out of range (expected 0..16777215, got {value})."
             )
         return discord.Color(value)
     if isinstance(value, str):
         match = _HEX_COLOR_RE.match(value.strip())
         if not match:
             raise EmbedValidationError(
-                f"`{context}` hexadécimal invalide (`{value}`). Format attendu : `#7C3AED`."
+                f"Invalid hex color for `{context}` (`{value}`). Expected format: `#7C3AED`."
             )
         return discord.Color(int(match.group(1), 16))
-    raise EmbedValidationError(f"`{context}` doit être un entier ou une chaîne hexadécimale.")
+    raise EmbedValidationError(f"`{context}` must be an integer or a hex string.")
 
 
 def parse_timestamp(value: Any, *, context: str = "timestamp") -> datetime | None:
@@ -205,7 +205,7 @@ def parse_timestamp(value: Any, *, context: str = "timestamp") -> datetime | Non
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
-        raise EmbedValidationError(f"`{context}` doit être `'now'` ou une date ISO8601 valide.")
+        raise EmbedValidationError(f"`{context}` must be `'now'` or a valid ISO8601 timestamp.")
     cleaned = value.strip()
     if cleaned.lower() == "now":
         return datetime.now(timezone.utc)
@@ -214,7 +214,7 @@ def parse_timestamp(value: Any, *, context: str = "timestamp") -> datetime | Non
         dt = datetime.fromisoformat(iso)
     except ValueError as exc:
         raise EmbedValidationError(
-            f"`{context}` ISO8601 invalide (`{value}`). Exemple : `2026-01-15T18:30:00Z` ou `now`."
+            f"Invalid ISO8601 `{context}` (`{value}`). Example: `2026-01-15T18:30:00Z` or `now`."
         ) from exc
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
@@ -253,7 +253,7 @@ def _validate_single_embed(
 ) -> int:
     """Validate one embed object and return its character count for Discord's 6000-char limit."""
     if not isinstance(emb, dict):
-        errors.append(f"`{prefix}` doit être un objet JSON.")
+        errors.append(f"`{prefix}` must be a JSON object.")
         return 0
 
     char_total = 0
@@ -261,26 +261,26 @@ def _validate_single_embed(
     title = emb.get("title")
     if title is not None:
         if not isinstance(title, str):
-            errors.append(f"`{prefix}.title` doit être une chaîne de caractères.")
+            errors.append(f"`{prefix}.title` must be a string.")
         else:
             if len(title) > MAX_EMBED_TITLE:
                 errors.append(
-                    f"`{prefix}.title` dépasse la limite Discord ({len(title)}/{MAX_EMBED_TITLE} caractères)."
+                    f"`{prefix}.title` exceeds Discord limit ({len(title)}/{MAX_EMBED_TITLE} chars)."
                 )
             char_total += len(title)
 
     url = emb.get("url")
     if url is not None and not _is_valid_http_url(url):
-        errors.append(f"`{prefix}.url` doit être une URL `http://` ou `https://` valide.")
+        errors.append(f"`{prefix}.url` must be a valid `http://` or `https://` URL.")
 
     description = emb.get("description")
     if description is not None:
         if not isinstance(description, str):
-            errors.append(f"`{prefix}.description` doit être une chaîne de caractères.")
+            errors.append(f"`{prefix}.description` must be a string.")
         else:
             if len(description) > MAX_EMBED_DESC:
                 errors.append(
-                    f"`{prefix}.description` dépasse la limite Discord ({len(description)}/{MAX_EMBED_DESC} caractères)."
+                    f"`{prefix}.description` exceeds Discord limit ({len(description)}/{MAX_EMBED_DESC} chars)."
                 )
             char_total += len(description)
 
@@ -299,23 +299,23 @@ def _validate_single_embed(
     author = emb.get("author")
     if author is not None:
         if not isinstance(author, dict):
-            errors.append(f"`{prefix}.author` doit être un objet.")
+            errors.append(f"`{prefix}.author` must be an object.")
         else:
             aname = author.get("name")
             if not isinstance(aname, str) or not aname.strip():
-                errors.append(f"`{prefix}.author.name` est requis et doit être une chaîne non vide.")
+                errors.append(f"`{prefix}.author.name` is required and must be a non-empty string.")
             else:
                 if len(aname) > MAX_AUTHOR_NAME:
                     errors.append(
-                        f"`{prefix}.author.name` dépasse la limite Discord ({len(aname)}/{MAX_AUTHOR_NAME} caractères)."
+                        f"`{prefix}.author.name` exceeds Discord limit ({len(aname)}/{MAX_AUTHOR_NAME} chars)."
                     )
                 char_total += len(aname)
             if author.get("url") is not None and not _is_valid_http_url(author["url"]):
-                errors.append(f"`{prefix}.author.url` doit être une URL HTTP(S) valide.")
+                errors.append(f"`{prefix}.author.url` must be a valid HTTP(S) URL.")
             if author.get("icon_url") is not None:
                 if not _is_valid_media_url(author["icon_url"]):
                     errors.append(
-                        f"`{prefix}.author.icon_url` doit être une URL HTTP(S) ou `attachment://...`."
+                        f"`{prefix}.author.icon_url` must be an HTTP(S) URL or `attachment://...`."
                     )
                 elif att := _extract_attachment_name(author["icon_url"]):
                     attachments_found.add(att)
@@ -323,21 +323,21 @@ def _validate_single_embed(
     footer = emb.get("footer")
     if footer is not None:
         if not isinstance(footer, dict):
-            errors.append(f"`{prefix}.footer` doit être un objet.")
+            errors.append(f"`{prefix}.footer` must be an object.")
         else:
             ftext = footer.get("text")
             if not isinstance(ftext, str) or not ftext.strip():
-                errors.append(f"`{prefix}.footer.text` est requis et doit être une chaîne non vide.")
+                errors.append(f"`{prefix}.footer.text` is required and must be a non-empty string.")
             else:
                 if len(ftext) > MAX_FOOTER_TEXT:
                     errors.append(
-                        f"`{prefix}.footer.text` dépasse la limite Discord ({len(ftext)}/{MAX_FOOTER_TEXT} caractères)."
+                        f"`{prefix}.footer.text` exceeds Discord limit ({len(ftext)}/{MAX_FOOTER_TEXT} chars)."
                     )
                 char_total += len(ftext)
             if footer.get("icon_url") is not None:
                 if not _is_valid_media_url(footer["icon_url"]):
                     errors.append(
-                        f"`{prefix}.footer.icon_url` doit être une URL HTTP(S) ou `attachment://...`."
+                        f"`{prefix}.footer.icon_url` must be an HTTP(S) URL or `attachment://...`."
                     )
                 elif att := _extract_attachment_name(footer["icon_url"]):
                     attachments_found.add(att)
@@ -346,12 +346,12 @@ def _validate_single_embed(
         media_obj = emb.get(media_key)
         if media_obj is not None:
             if not isinstance(media_obj, dict):
-                errors.append(f"`{prefix}.{media_key}` doit être un objet `{{\"url\": \"...\"}}`.")
+                errors.append(f"`{prefix}.{media_key}` must be an object `{{\"url\": \"...\"}}`.")
             else:
                 murl = media_obj.get("url")
                 if not _is_valid_media_url(murl):
                     errors.append(
-                        f"`{prefix}.{media_key}.url` doit être une URL HTTP(S) ou `attachment://...`."
+                        f"`{prefix}.{media_key}.url` must be an HTTP(S) URL or `attachment://...`."
                     )
                 elif att := _extract_attachment_name(murl):
                     attachments_found.add(att)
@@ -359,41 +359,41 @@ def _validate_single_embed(
     fields = emb.get("fields")
     if fields is not None:
         if not isinstance(fields, list):
-            errors.append(f"`{prefix}.fields` doit être une liste.")
+            errors.append(f"`{prefix}.fields` must be a list.")
         else:
             if len(fields) > MAX_EMBED_FIELDS:
                 errors.append(
-                    f"`{prefix}.fields` dépasse la limite Discord ({len(fields)}/{MAX_EMBED_FIELDS} champs)."
+                    f"`{prefix}.fields` exceeds Discord limit ({len(fields)}/{MAX_EMBED_FIELDS} fields)."
                 )
             for f_idx, fld in enumerate(fields):
                 f_prefix = f"{prefix}.fields[{f_idx}]"
                 if not isinstance(fld, dict):
-                    errors.append(f"`{f_prefix}` doit être un objet.")
+                    errors.append(f"`{f_prefix}` must be an object.")
                     continue
                 fname = fld.get("name")
                 fval = fld.get("value")
                 if not isinstance(fname, str) or not fname.strip():
-                    errors.append(f"`{f_prefix}.name` est requis et non vide.")
+                    errors.append(f"`{f_prefix}.name` is required and non-empty.")
                 else:
                     if len(fname) > MAX_FIELD_NAME:
                         errors.append(
-                            f"`{f_prefix}.name` dépasse la limite Discord ({len(fname)}/{MAX_FIELD_NAME} caractères)."
+                            f"`{f_prefix}.name` exceeds Discord limit ({len(fname)}/{MAX_FIELD_NAME} chars)."
                         )
                     char_total += len(fname)
                 if not isinstance(fval, str) or not fval.strip():
-                    errors.append(f"`{f_prefix}.value` est requis et non vide.")
+                    errors.append(f"`{f_prefix}.value` is required and non-empty.")
                 else:
                     if len(fval) > MAX_FIELD_VALUE:
                         errors.append(
-                            f"`{f_prefix}.value` dépasse la limite Discord ({len(fval)}/{MAX_FIELD_VALUE} caractères)."
+                            f"`{f_prefix}.value` exceeds Discord limit ({len(fval)}/{MAX_FIELD_VALUE} chars)."
                         )
                     char_total += len(fval)
                 if "inline" in fld and not isinstance(fld["inline"], bool):
-                    errors.append(f"`{f_prefix}.inline` doit être un booléen.")
+                    errors.append(f"`{f_prefix}.inline` must be a boolean.")
 
     if char_total > MAX_EMBED_TOTAL:
         errors.append(
-            f"`{prefix}` dépasse la limite de {MAX_EMBED_TOTAL} caractères cumulés ({char_total}/{MAX_EMBED_TOTAL})."
+            f"`{prefix}` exceeds the {MAX_EMBED_TOTAL}-character cumulative limit ({char_total}/{MAX_EMBED_TOTAL})."
         )
 
     return char_total
@@ -409,38 +409,38 @@ def _validate_component_spec(
 ) -> str | None:
     """Validate an interactive component dict and return its category ('button' or 'select')."""
     if not isinstance(comp, dict):
-        errors.append(f"`{prefix}` doit être un objet composant.")
+        errors.append(f"`{prefix}` must be a component object.")
         return None
 
     ctype = comp.get("type")
     if not isinstance(ctype, str):
-        errors.append(f"`{prefix}.type` est requis.")
+        errors.append(f"`{prefix}.type` is required.")
         return None
 
     if "required_role_id" in comp and comp["required_role_id"] is not None:
         if _parse_int_id(comp["required_role_id"]) is None:
-            errors.append(f"`{prefix}.required_role_id` doit être un ID de rôle Discord valide.")
+            errors.append(f"`{prefix}.required_role_id` must be a valid Discord role ID.")
 
     if not in_v2 and "row" in comp and comp["row"] is not None:
         row_val = comp["row"]
         if isinstance(row_val, bool) or not isinstance(row_val, int) or not (0 <= row_val <= 4):
-            errors.append(f"`{prefix}.row` doit être un entier entre 0 et 4.")
+            errors.append(f"`{prefix}.row` must be an integer between 0 and 4.")
 
     if ctype == "button":
         style = comp.get("style", "primary")
         if not isinstance(style, str) or style not in VALID_BUTTON_STYLES:
             errors.append(
-                f"`{prefix}.style` invalide ({style!r}). Valeurs : {', '.join(sorted(VALID_BUTTON_STYLES))}."
+                f"Invalid `{prefix}.style` ({style!r}). Allowed: {', '.join(sorted(VALID_BUTTON_STYLES))}."
             )
         label = comp.get("label")
         emoji = comp.get("emoji")
         if (not isinstance(label, str) or not label.strip()) and (
             not isinstance(emoji, str) or not emoji.strip()
         ):
-            errors.append(f"`{prefix}` (button) doit définir au moins `label` ou `emoji`.")
+            errors.append(f"`{prefix}` (button) must define at least `label` or `emoji`.")
         if isinstance(label, str) and len(label) > MAX_BUTTON_LABEL:
             errors.append(
-                f"`{prefix}.label` dépasse la limite Discord ({len(label)}/{MAX_BUTTON_LABEL} caractères)."
+                f"`{prefix}.label` exceeds Discord limit ({len(label)}/{MAX_BUTTON_LABEL} chars)."
             )
 
         action = comp.get("action")
@@ -448,25 +448,25 @@ def _validate_component_spec(
             action = "link" if style == "link" else None
         if not isinstance(action, str) or action not in VALID_BUTTON_ACTIONS:
             errors.append(
-                f"`{prefix}.action` invalide ({action!r}). Valeurs : {', '.join(sorted(VALID_BUTTON_ACTIONS))}."
+                f"Invalid `{prefix}.action` ({action!r}). Allowed: {', '.join(sorted(VALID_BUTTON_ACTIONS))}."
             )
             return "button"
 
         if style == "link" and action != "link":
-            errors.append(f"`{prefix}` : un bouton avec `style: 'link'` doit avoir `action: 'link'`.")
+            errors.append(f"`{prefix}`: a button with `style: 'link'` must use `action: 'link'`.")
         if action == "link" and style != "link":
-            errors.append(f"`{prefix}` : un bouton avec `action: 'link'` doit avoir `style: 'link'`.")
+            errors.append(f"`{prefix}`: a button with `action: 'link'` must use `style: 'link'`.")
 
         if action == "link":
             if not _is_valid_http_url(comp.get("url")):
-                errors.append(f"`{prefix}.url` est requis et doit être une URL HTTP(S) valide.")
+                errors.append(f"`{prefix}.url` is required and must be a valid HTTP(S) URL.")
         elif action == "toggle_role":
             if _parse_int_id(comp.get("role_id")) is None:
-                errors.append(f"`{prefix}.role_id` est requis (ID de rôle Discord valide).")
+                errors.append(f"`{prefix}.role_id` is required (valid Discord role ID).")
         elif action == "ephemeral_embed":
             payload_embed = comp.get("payload_embed")
             if payload_embed is None:
-                errors.append(f"`{prefix}.payload_embed` est requis pour l'action `ephemeral_embed`.")
+                errors.append(f"`{prefix}.payload_embed` is required for action `ephemeral_embed`.")
             else:
                 _validate_single_embed(
                     payload_embed,
@@ -476,46 +476,46 @@ def _validate_component_spec(
                 )
         elif action == "modal":
             if _parse_int_id(comp.get("target_channel_id")) is None:
-                errors.append(f"`{prefix}.target_channel_id` est requis pour l'action `modal`.")
-            title = comp.get("title", "Formulaire")
+                errors.append(f"`{prefix}.target_channel_id` is required for action `modal`.")
+            title = comp.get("title", "Form")
             if not isinstance(title, str) or not title.strip() or len(title) > MAX_MODAL_TITLE:
-                errors.append(f"`{prefix}.title` doit contenir entre 1 et {MAX_MODAL_TITLE} caractères.")
+                errors.append(f"`{prefix}.title` must be 1 to {MAX_MODAL_TITLE} chars.")
             mfields = comp.get("modal_fields")
             if not isinstance(mfields, list) or not (1 <= len(mfields) <= MAX_MODAL_FIELDS):
                 errors.append(
-                    f"`{prefix}.modal_fields` doit être une liste de 1 à {MAX_MODAL_FIELDS} champs."
+                    f"`{prefix}.modal_fields` must be a list of 1 to {MAX_MODAL_FIELDS} fields."
                 )
             else:
                 for mf_idx, mf in enumerate(mfields):
                     mf_prefix = f"{prefix}.modal_fields[{mf_idx}]"
                     if not isinstance(mf, dict):
-                        errors.append(f"`{mf_prefix}` doit être un objet.")
+                        errors.append(f"`{mf_prefix}` must be an object.")
                         continue
                     mlabel = mf.get("label")
                     if not isinstance(mlabel, str) or not mlabel.strip() or len(mlabel) > MAX_MODAL_LABEL:
                         errors.append(
-                            f"`{mf_prefix}.label` est requis (1 à {MAX_MODAL_LABEL} caractères)."
+                            f"`{mf_prefix}.label` is required (1 to {MAX_MODAL_LABEL} chars)."
                         )
                     mstyle = mf.get("style", "short")
                     if mstyle not in ("short", "paragraph"):
-                        errors.append(f"`{mf_prefix}.style` doit être `'short'` ou `'paragraph'`.")
+                        errors.append(f"`{mf_prefix}.style` must be `'short'` or `'paragraph'`.")
                     if mf.get("placeholder") is not None and (
                         not isinstance(mf["placeholder"], str) or len(mf["placeholder"]) > 100
                     ):
-                        errors.append(f"`{mf_prefix}.placeholder` ne doit pas dépasser 100 caractères.")
+                        errors.append(f"`{mf_prefix}.placeholder` must not exceed 100 chars.")
                     if "required" in mf and not isinstance(mf["required"], bool):
-                        errors.append(f"`{mf_prefix}.required` doit être un booléen.")
+                        errors.append(f"`{mf_prefix}.required` must be a boolean.")
                     if "max_length" in mf and mf["max_length"] is not None:
                         ml = mf["max_length"]
                         if isinstance(ml, bool) or not isinstance(ml, int) or not (1 <= ml <= 4000):
-                            errors.append(f"`{mf_prefix}.max_length` doit être entre 1 et 4000.")
+                            errors.append(f"`{mf_prefix}.max_length` must be between 1 and 4000.")
         elif action == "create_thread":
             if comp.get("parent_channel_id") is not None and _parse_int_id(comp["parent_channel_id"]) is None:
-                errors.append(f"`{prefix}.parent_channel_id` doit être un ID de salon valide.")
+                errors.append(f"`{prefix}.parent_channel_id` must be a valid channel ID.")
             staff_ids = comp.get("staff_role_ids")
             if staff_ids is not None:
                 if not isinstance(staff_ids, list) or any(_parse_int_id(s) is None for s in staff_ids):
-                    errors.append(f"`{prefix}.staff_role_ids` doit être une liste d'IDs de rôles valides.")
+                    errors.append(f"`{prefix}.staff_role_ids` must be a list of valid role IDs.")
             if comp.get("welcome_embed") is not None:
                 _validate_single_embed(
                     comp["welcome_embed"],
@@ -529,56 +529,56 @@ def _validate_component_spec(
         action = comp.get("action")
         if not isinstance(action, str) or action not in VALID_TEXT_SELECT_ACTIONS:
             errors.append(
-                f"`{prefix}.action` invalide ({action!r}). Valeurs : {', '.join(sorted(VALID_TEXT_SELECT_ACTIONS))}."
+                f"Invalid `{prefix}.action` ({action!r}). Allowed: {', '.join(sorted(VALID_TEXT_SELECT_ACTIONS))}."
             )
         if comp.get("placeholder") is not None and (
             not isinstance(comp["placeholder"], str) or len(comp["placeholder"]) > MAX_SELECT_PLACEHOLDER
         ):
             errors.append(
-                f"`{prefix}.placeholder` ne doit pas dépasser {MAX_SELECT_PLACEHOLDER} caractères."
+                f"`{prefix}.placeholder` must not exceed {MAX_SELECT_PLACEHOLDER} chars."
             )
 
         options = comp.get("options")
         if not isinstance(options, list) or not (1 <= len(options) <= MAX_SELECT_OPTIONS):
-            errors.append(f"`{prefix}.options` doit contenir entre 1 et {MAX_SELECT_OPTIONS} options.")
+            errors.append(f"`{prefix}.options` must contain between 1 and {MAX_SELECT_OPTIONS} options.")
             return "select"
 
         min_v = comp.get("min_values", 1)
         max_v = comp.get("max_values", 1)
         if isinstance(min_v, bool) or not isinstance(min_v, int) or not (0 <= min_v <= len(options)):
-            errors.append(f"`{prefix}.min_values` doit être compris entre 0 et {len(options)}.")
+            errors.append(f"`{prefix}.min_values` must be between 0 and {len(options)}.")
         if isinstance(max_v, bool) or not isinstance(max_v, int) or not (1 <= max_v <= len(options)):
-            errors.append(f"`{prefix}.max_values` doit être compris entre 1 et {len(options)}.")
+            errors.append(f"`{prefix}.max_values` must be between 1 and {len(options)}.")
         if isinstance(min_v, int) and isinstance(max_v, int) and min_v > max_v:
-            errors.append(f"`{prefix}.min_values` ne peut pas dépasser `max_values`.")
+            errors.append(f"`{prefix}.min_values` cannot exceed `max_values`.")
 
         seen_values: set[str] = set()
         for o_idx, opt in enumerate(options):
             o_prefix = f"{prefix}.options[{o_idx}]"
             if not isinstance(opt, dict):
-                errors.append(f"`{o_prefix}` doit être un objet.")
+                errors.append(f"`{o_prefix}` must be an object.")
                 continue
             olabel = opt.get("label")
             oval = opt.get("value")
             if not isinstance(olabel, str) or not olabel.strip() or len(olabel) > 100:
-                errors.append(f"`{o_prefix}.label` est requis (1 à 100 caractères).")
+                errors.append(f"`{o_prefix}.label` is required (1 to 100 chars).")
             if not isinstance(oval, str) or not oval.strip() or len(oval) > 100:
-                errors.append(f"`{o_prefix}.value` est requis (1 à 100 caractères).")
+                errors.append(f"`{o_prefix}.value` is required (1 to 100 chars).")
             elif oval in seen_values:
-                errors.append(f"`{o_prefix}.value` (`{oval}`) est dupliqué dans ce menu.")
+                errors.append(f"`{o_prefix}.value` (`{oval}`) is duplicated in this select menu.")
             else:
                 seen_values.add(oval)
             if opt.get("description") is not None and (
                 not isinstance(opt["description"], str) or len(opt["description"]) > 100
             ):
-                errors.append(f"`{o_prefix}.description` ne doit pas dépasser 100 caractères.")
+                errors.append(f"`{o_prefix}.description` must not exceed 100 chars.")
 
             if action == "role_select":
                 if _parse_int_id(opt.get("role_id")) is None:
-                    errors.append(f"`{o_prefix}.role_id` est requis pour `role_select`.")
+                    errors.append(f"`{o_prefix}.role_id` is required for `role_select`.")
             elif action == "info_select":
                 if opt.get("payload_embed") is None:
-                    errors.append(f"`{o_prefix}.payload_embed` est requis pour `info_select`.")
+                    errors.append(f"`{o_prefix}.payload_embed` is required for `info_select`.")
                 else:
                     _validate_single_embed(
                         opt["payload_embed"],
@@ -592,35 +592,35 @@ def _validate_component_spec(
         action = comp.get("action")
         if not isinstance(action, str) or action not in VALID_NATIVE_SELECT_ACTIONS:
             errors.append(
-                f"`{prefix}.action` invalide ({action!r}). Valeurs : {', '.join(sorted(VALID_NATIVE_SELECT_ACTIONS))}."
+                f"Invalid `{prefix}.action` ({action!r}). Allowed: {', '.join(sorted(VALID_NATIVE_SELECT_ACTIONS))}."
             )
         if action == "log_selection" and _parse_int_id(comp.get("target_channel_id")) is None:
-            errors.append(f"`{prefix}.target_channel_id` est requis pour l'action `log_selection`.")
+            errors.append(f"`{prefix}.target_channel_id` is required for action `log_selection`.")
         if comp.get("placeholder") is not None and (
             not isinstance(comp["placeholder"], str) or len(comp["placeholder"]) > MAX_SELECT_PLACEHOLDER
         ):
             errors.append(
-                f"`{prefix}.placeholder` ne doit pas dépasser {MAX_SELECT_PLACEHOLDER} caractères."
+                f"`{prefix}.placeholder` must not exceed {MAX_SELECT_PLACEHOLDER} chars."
             )
         min_v = comp.get("min_values", 1)
         max_v = comp.get("max_values", 1)
         if isinstance(min_v, bool) or not isinstance(min_v, int) or not (0 <= min_v <= 25):
-            errors.append(f"`{prefix}.min_values` doit être compris entre 0 et 25.")
+            errors.append(f"`{prefix}.min_values` must be between 0 and 25.")
         if isinstance(max_v, bool) or not isinstance(max_v, int) or not (1 <= max_v <= 25):
-            errors.append(f"`{prefix}.max_values` doit être compris entre 1 et 25.")
+            errors.append(f"`{prefix}.max_values` must be between 1 and 25.")
         if isinstance(min_v, int) and isinstance(max_v, int) and min_v > max_v:
-            errors.append(f"`{prefix}.min_values` ne peut pas dépasser `max_values`.")
+            errors.append(f"`{prefix}.min_values` cannot exceed `max_values`.")
         if ctype == "channel_select" and comp.get("channel_types") is not None:
             ctypes = comp["channel_types"]
             if not isinstance(ctypes, list) or any(
                 not isinstance(ct, str) or ct not in VALID_CHANNEL_TYPES for ct in ctypes
             ):
                 errors.append(
-                    f"`{prefix}.channel_types` contient un type inconnu. Autorisés : {', '.join(sorted(VALID_CHANNEL_TYPES))}."
+                    f"`{prefix}.channel_types` contains an unknown type. Allowed: {', '.join(sorted(VALID_CHANNEL_TYPES))}."
                 )
         return "select"
 
-    errors.append(f"`{prefix}.type` inconnu : `{ctype}`.")
+    errors.append(f"Unknown `{prefix}.type`: `{ctype}`.")
     return None
 
 
@@ -661,7 +661,7 @@ def _validate_classic_action_rows(
 
         if target_row >= MAX_ACTION_ROWS:
             errors.append(
-                f"`components[{idx}]` dépasse la limite Discord de {MAX_ACTION_ROWS} lignes d'action (`ActionRow`)."
+                f"`components[{idx}]` exceeds Discord limit of {MAX_ACTION_ROWS} `ActionRow`s."
             )
             continue
 
@@ -669,18 +669,18 @@ def _validate_classic_action_rows(
         if kind == "select":
             if bucket:
                 errors.append(
-                    f"`components[{idx}]` : un menu déroulant occupe toute la ligne {target_row} et ne peut pas partager sa ligne."
+                    f"`components[{idx}]`: a select menu occupies the entire row {target_row} and cannot share it."
                 )
             else:
                 bucket.append("select")
         else:
             if "select" in bucket:
                 errors.append(
-                    f"`components[{idx}]` : impossible de placer un bouton sur la ligne {target_row} déjà occupée par un menu."
+                    f"`components[{idx}]`: cannot place a button on row {target_row} already occupied by a select menu."
                 )
             elif len(bucket) >= 5:
                 errors.append(
-                    f"`components[{idx}]` : la ligne {target_row} dépasse la limite de 5 boutons."
+                    f"`components[{idx}]`: row {target_row} exceeds the limit of 5 buttons."
                 )
             else:
                 bucket.append("button")
@@ -697,23 +697,23 @@ def _validate_v2_blocks(
 ) -> None:
     """Recursively validate Components V2 layout blocks and component/character budgets."""
     if not isinstance(blocks, list) or not blocks:
-        errors.append(f"`{prefix}` doit être une liste non vide de blocs Components V2.")
+        errors.append(f"`{prefix}` must be a non-empty list of Components V2 blocks.")
         return
 
     for idx, block in enumerate(blocks):
         b_prefix = f"{prefix}[{idx}]"
         if not isinstance(block, dict):
-            errors.append(f"`{b_prefix}` doit être un objet bloc.")
+            errors.append(f"`{b_prefix}` must be a block object.")
             continue
 
         btype = block.get("type")
         if not isinstance(btype, str):
-            errors.append(f"`{b_prefix}.type` est requis.")
+            errors.append(f"`{b_prefix}.type` is required.")
             continue
 
         if btype == "container":
             if inside_container:
-                errors.append(f"`{b_prefix}` : impossible d'imbriquer un `container` dans un autre `container`.")
+                errors.append(f"`{b_prefix}`: cannot nest a `container` inside another `container`.")
                 continue
             counters["components"] += 1
             if "accent_color" in block and block["accent_color"] is not None:
@@ -722,7 +722,7 @@ def _validate_v2_blocks(
                 except EmbedValidationError as exc:
                     errors.extend(exc.errors)
             if "spoiler" in block and not isinstance(block["spoiler"], bool):
-                errors.append(f"`{b_prefix}.spoiler` doit être un booléen.")
+                errors.append(f"`{b_prefix}.spoiler` must be a boolean.")
             _validate_v2_blocks(
                 block.get("children"),
                 prefix=f"{b_prefix}.children",
@@ -736,45 +736,45 @@ def _validate_v2_blocks(
             counters["components"] += 1
             content = block.get("content")
             if not isinstance(content, str) or not content.strip():
-                errors.append(f"`{b_prefix}.content` est requis et ne peut pas être vide.")
+                errors.append(f"`{b_prefix}.content` is required and cannot be empty.")
             else:
                 counters["text_chars"] += len(content)
 
         elif btype == "separator":
             counters["components"] += 1
             if "divider" in block and not isinstance(block["divider"], bool):
-                errors.append(f"`{b_prefix}.divider` doit être un booléen.")
+                errors.append(f"`{b_prefix}.divider` must be a boolean.")
             spacing = block.get("spacing", "small")
             if spacing not in ("small", "large"):
-                errors.append(f"`{b_prefix}.spacing` doit être `'small'` ou `'large'`.")
+                errors.append(f"`{b_prefix}.spacing` must be `'small'` or `'large'`.")
 
         elif btype == "section":
             counters["components"] += 1
             raw_texts = block.get("texts") if "texts" in block else block.get("children")
             if not isinstance(raw_texts, list) or not (1 <= len(raw_texts) <= MAX_V2_SECTION_TEXTS):
                 errors.append(
-                    f"`{b_prefix}.texts` doit contenir entre 1 et {MAX_V2_SECTION_TEXTS} blocs texte."
+                    f"`{b_prefix}.texts` must contain between 1 and {MAX_V2_SECTION_TEXTS} text blocks."
                 )
             else:
                 for t_idx, item in enumerate(raw_texts):
                     counters["components"] += 1
                     if isinstance(item, str):
                         if not item.strip():
-                            errors.append(f"`{b_prefix}.texts[{t_idx}]` ne peut pas être vide.")
+                            errors.append(f"`{b_prefix}.texts[{t_idx}]` cannot be empty.")
                         else:
                             counters["text_chars"] += len(item)
                     elif isinstance(item, dict) and item.get("type", "text") == "text":
                         txt = item.get("content")
                         if not isinstance(txt, str) or not txt.strip():
-                            errors.append(f"`{b_prefix}.texts[{t_idx}].content` ne peut pas être vide.")
+                            errors.append(f"`{b_prefix}.texts[{t_idx}].content` cannot be empty.")
                         else:
                             counters["text_chars"] += len(txt)
                     else:
-                        errors.append(f"`{b_prefix}.texts[{t_idx}]` doit être une chaîne ou un bloc `text`.")
+                        errors.append(f"`{b_prefix}.texts[{t_idx}]` must be a string or a `text` block.")
 
             acc = block.get("accessory")
             if not isinstance(acc, dict):
-                errors.append(f"`{b_prefix}.accessory` est requis (`thumbnail` ou `button`).")
+                errors.append(f"`{b_prefix}.accessory` is required (`thumbnail` or `button`).")
             else:
                 counters["components"] += 1
                 atype = acc.get("type")
@@ -782,16 +782,16 @@ def _validate_v2_blocks(
                     turl = acc.get("url")
                     if not _is_valid_media_url(turl):
                         errors.append(
-                            f"`{b_prefix}.accessory.url` doit être une URL HTTP(S) ou `attachment://...`."
+                            f"`{b_prefix}.accessory.url` must be an HTTP(S) URL or `attachment://...`."
                         )
                     elif att := _extract_attachment_name(turl):
                         attachments_found.add(att)
                     if acc.get("description") is not None and (
                         not isinstance(acc["description"], str) or len(acc["description"]) > 1024
                     ):
-                        errors.append(f"`{b_prefix}.accessory.description` invalide (max 1024 caractères).")
+                        errors.append(f"`{b_prefix}.accessory.description` invalid (max 1024 chars).")
                     if "spoiler" in acc and not isinstance(acc["spoiler"], bool):
-                        errors.append(f"`{b_prefix}.accessory.spoiler` doit être un booléen.")
+                        errors.append(f"`{b_prefix}.accessory.spoiler` must be a boolean.")
                 elif atype == "button":
                     _validate_component_spec(
                         acc,
@@ -801,54 +801,54 @@ def _validate_v2_blocks(
                         in_v2=True,
                     )
                 else:
-                    errors.append(f"`{b_prefix}.accessory.type` doit être `'thumbnail'` ou `'button'`.")
+                    errors.append(f"`{b_prefix}.accessory.type` must be `'thumbnail'` or `'button'`.")
 
         elif btype == "gallery":
             counters["components"] += 1
             items = block.get("items") if "items" in block else block.get("media")
             if not isinstance(items, list) or not (1 <= len(items) <= MAX_V2_GALLERY_ITEMS):
                 errors.append(
-                    f"`{b_prefix}.items` doit contenir entre 1 et {MAX_V2_GALLERY_ITEMS} médias."
+                    f"`{b_prefix}.items` must contain between 1 and {MAX_V2_GALLERY_ITEMS} media items."
                 )
             else:
                 for g_idx, gitem in enumerate(items):
                     g_prefix = f"{b_prefix}.items[{g_idx}]"
                     if not isinstance(gitem, dict):
-                        errors.append(f"`{g_prefix}` doit être un objet.")
+                        errors.append(f"`{g_prefix}` must be an object.")
                         continue
                     gurl = gitem.get("url")
                     if not _is_valid_media_url(gurl):
                         errors.append(
-                            f"`{g_prefix}.url` doit être une URL HTTP(S) ou `attachment://...`."
+                            f"`{g_prefix}.url` must be an HTTP(S) URL or `attachment://...`."
                         )
                     elif att := _extract_attachment_name(gurl):
                         attachments_found.add(att)
                     if gitem.get("description") is not None and (
                         not isinstance(gitem["description"], str) or len(gitem["description"]) > 256
                     ):
-                        errors.append(f"`{g_prefix}.description` ne doit pas dépasser 256 caractères.")
+                        errors.append(f"`{g_prefix}.description` must not exceed 256 chars.")
                     if "spoiler" in gitem and not isinstance(gitem["spoiler"], bool):
-                        errors.append(f"`{g_prefix}.spoiler` doit être un booléen.")
+                        errors.append(f"`{g_prefix}.spoiler` must be a boolean.")
 
         elif btype == "file":
             counters["components"] += 1
             media = block.get("media")
             if not isinstance(media, str) or not media.startswith("attachment://"):
                 errors.append(
-                    f"`{b_prefix}.media` est requis et doit commencer par `attachment://nom_du_fichier.ext`."
+                    f"`{b_prefix}.media` is required and must start with `attachment://filename.ext`."
                 )
             elif att := _extract_attachment_name(media):
                 attachments_found.add(att)
             else:
-                errors.append(f"`{b_prefix}.media` ne contient aucun nom de fichier après `attachment://`.")
+                errors.append(f"`{b_prefix}.media` has no filename after `attachment://`.")
             if "spoiler" in block and not isinstance(block["spoiler"], bool):
-                errors.append(f"`{b_prefix}.spoiler` doit être un booléen.")
+                errors.append(f"`{b_prefix}.spoiler` must be a boolean.")
 
         elif btype == "action_row":
             counters["components"] += 1
             items = block.get("components") if "components" in block else block.get("children")
             if not isinstance(items, list) or not items:
-                errors.append(f"`{b_prefix}.components` doit contenir 1 à 5 boutons ou 1 menu déroulant.")
+                errors.append(f"`{b_prefix}.components` must contain 1 to 5 buttons or 1 select menu.")
             else:
                 kinds: list[str] = []
                 for c_idx, child in enumerate(items):
@@ -864,12 +864,12 @@ def _validate_v2_blocks(
                         kinds.append(kind)
                 if "select" in kinds and len(items) > 1:
                     errors.append(
-                        f"`{b_prefix}` : un menu déroulant doit être seul dans son `action_row`."
+                        f"`{b_prefix}`: a select menu must be the only item inside its `action_row`."
                     )
                 elif len(items) > 5:
-                    errors.append(f"`{b_prefix}` : un `action_row` accepte au maximum 5 boutons.")
+                    errors.append(f"`{b_prefix}`: an `action_row` accepts at most 5 buttons.")
         else:
-            errors.append(f"`{b_prefix}.type` inconnu en mode V2 : `{btype}`.")
+            errors.append(f"Unknown `{b_prefix}.type` in V2 mode: `{btype}`.")
 
 
 def validate_payload(
@@ -883,67 +883,67 @@ def validate_payload(
 
     mode = data.get("mode", "classic")
     if mode not in ("classic", "v2"):
-        errors.append(f"`mode` invalide ({mode!r}). Valeurs acceptées : `'classic'` ou `'v2'`.")
+        errors.append(f"Invalid `mode` ({mode!r}). Accepted values: `'classic'` or `'v2'`.")
         return errors
 
     # Mutual exclusions
     if mode == "v2":
         if data.get("content") is not None:
-            errors.append("En mode `v2`, le champ `content` est interdit par Discord (utilisez des blocs `text`).")
+            errors.append("In `v2` mode, `content` is disallowed by Discord (use `text` blocks instead).")
         if data.get("embeds"):
-            errors.append("En mode `v2`, le champ `embeds` est interdit par Discord (utilisez `container`/`text`).")
+            errors.append("In `v2` mode, `embeds` is disallowed by Discord (use `container`/`text` instead).")
         if data.get("poll") is not None:
-            errors.append("En mode `v2`, le champ `poll` est incompatible avec Components V2.")
+            errors.append("In `v2` mode, `poll` is incompatible with Components V2.")
         if data.get("components"):
             errors.append(
-                "En mode `v2`, placez vos boutons/menus dans des blocs `action_row` (ou `section.accessory`) au sein de `layout`."
+                "In `v2` mode, place buttons/selects inside `action_row` (or `section.accessory`) blocks within `layout`."
             )
 
     if data.get("poll") is not None and data.get("webhook") is not None:
-        errors.append("`poll` est incompatible avec `webhook` (Discord n'autorise pas les sondages via webhook).")
+        errors.append("`poll` is incompatible with `webhook` (Discord does not allow polls via webhooks).")
 
     # Global options
     webhook = data.get("webhook")
     if webhook is not None:
         if not isinstance(webhook, dict):
-            errors.append("`webhook` doit être un objet `{\"name\": ..., \"avatar_url\": ...}`.")
+            errors.append("`webhook` must be an object `{\"name\": ..., \"avatar_url\": ...}`.")
         else:
             wname = webhook.get("name")
             if wname is not None and (not isinstance(wname, str) or not (1 <= len(wname.strip()) <= 80)):
-                errors.append("`webhook.name` doit contenir entre 1 et 80 caractères.")
+                errors.append("`webhook.name` must be between 1 and 80 characters.")
             wavatar = webhook.get("avatar_url")
             if wavatar is not None and not _is_valid_http_url(wavatar):
-                errors.append("`webhook.avatar_url` doit être une URL HTTP(S) valide.")
+                errors.append("`webhook.avatar_url` must be a valid HTTP(S) URL.")
 
     reactions = data.get("reactions")
     if reactions is not None:
         if not isinstance(reactions, list) or any(not isinstance(r, str) or not r.strip() for r in reactions):
-            errors.append("`reactions` doit être une liste de chaînes d'emojis non vides.")
+            errors.append("`reactions` must be a list of non-empty emoji strings.")
 
     if "silent" in data and data["silent"] is not None and not isinstance(data["silent"], bool):
-        errors.append("`silent` doit être un booléen (`true` ou `false`).")
+        errors.append("`silent` must be a boolean (`true` or `false`).")
 
     am = data.get("allowed_mentions")
     if am is not None:
         if not isinstance(am, dict):
-            errors.append("`allowed_mentions` doit être un objet.")
+            errors.append("`allowed_mentions` must be an object.")
         else:
             for key in ("roles", "users", "everyone"):
                 if key in am and not isinstance(am[key], bool):
-                    errors.append(f"`allowed_mentions.{key}` doit être un booléen.")
+                    errors.append(f"`allowed_mentions.{key}` must be a boolean.")
 
     live = data.get("live")
     if live is not None:
         if not isinstance(live, dict):
-            errors.append("`live` doit être un objet.")
+            errors.append("`live` must be an object.")
         else:
             interval = live.get("interval_seconds", 120)
             if isinstance(interval, bool) or not isinstance(interval, int) or interval < 30:
-                errors.append("`live.interval_seconds` doit être un entier >= 30 secondes.")
+                errors.append("`live.interval_seconds` must be an integer >= 30 seconds.")
             colors = live.get("colors")
             if colors is not None:
                 if not isinstance(colors, dict):
-                    errors.append("`live.colors` doit être un objet `{\"active\": ..., \"inactive\": ...}`.")
+                    errors.append("`live.colors` must be an object `{\"active\": ..., \"inactive\": ...}`.")
                 else:
                     for ck in ("active", "inactive"):
                         if colors.get(ck) is not None:
@@ -957,20 +957,20 @@ def validate_payload(
         content = data.get("content")
         if content is not None:
             if not isinstance(content, str):
-                errors.append("`content` doit être une chaîne de caractères ou `null`.")
+                errors.append("`content` must be a string or `null`.")
             elif len(content) > MAX_CONTENT_LEN:
                 errors.append(
-                    f"`content` dépasse la limite Discord ({len(content)}/{MAX_CONTENT_LEN} caractères)."
+                    f"`content` exceeds Discord limit ({len(content)}/{MAX_CONTENT_LEN} chars)."
                 )
 
         embeds = data.get("embeds")
         total_embed_chars = 0
         if embeds is not None:
             if not isinstance(embeds, list):
-                errors.append("`embeds` doit être une liste d'objets embed.")
+                errors.append("`embeds` must be a list of embed objects.")
             else:
                 if len(embeds) > MAX_EMBEDS:
-                    errors.append(f"`embeds` dépasse la limite Discord ({len(embeds)}/{MAX_EMBEDS} embeds).")
+                    errors.append(f"`embeds` exceeds Discord limit ({len(embeds)}/{MAX_EMBEDS} embeds).")
                 for idx, emb in enumerate(embeds):
                     total_embed_chars += _validate_single_embed(
                         emb,
@@ -980,50 +980,50 @@ def validate_payload(
                     )
                 if len(embeds) > 1 and total_embed_chars > MAX_EMBED_TOTAL:
                     errors.append(
-                        f"La somme de tous les embeds dépasse la limite Discord ({total_embed_chars}/{MAX_EMBED_TOTAL} caractères)."
+                        f"Combined size of all embeds exceeds Discord limit ({total_embed_chars}/{MAX_EMBED_TOTAL} chars)."
                     )
 
         poll = data.get("poll")
         if poll is not None:
             if not isinstance(poll, dict):
-                errors.append("`poll` doit être un objet.")
+                errors.append("`poll` must be an object.")
             else:
                 q = poll.get("question")
                 if not isinstance(q, str) or not q.strip():
-                    errors.append("`poll.question` est requis et ne peut pas être vide.")
+                    errors.append("`poll.question` is required and cannot be empty.")
                 elif len(q) > MAX_POLL_QUESTION:
                     errors.append(
-                        f"`poll.question` dépasse la limite Discord ({len(q)}/{MAX_POLL_QUESTION} caractères)."
+                        f"`poll.question` exceeds Discord limit ({len(q)}/{MAX_POLL_QUESTION} chars)."
                     )
                 dur = poll.get("duration_hours", 24)
                 if isinstance(dur, bool) or not isinstance(dur, int) or not (MIN_POLL_HOURS <= dur <= MAX_POLL_HOURS):
                     errors.append(
-                        f"`poll.duration_hours` doit être un entier entre {MIN_POLL_HOURS} et {MAX_POLL_HOURS}."
+                        f"`poll.duration_hours` must be an integer between {MIN_POLL_HOURS} and {MAX_POLL_HOURS}."
                     )
                 if "multiple" in poll and not isinstance(poll["multiple"], bool):
-                    errors.append("`poll.multiple` doit être un booléen.")
+                    errors.append("`poll.multiple` must be a boolean.")
                 answers = poll.get("answers")
                 if not isinstance(answers, list) or not (1 <= len(answers) <= MAX_POLL_ANSWERS):
                     errors.append(
-                        f"`poll.answers` doit être une liste de 1 à {MAX_POLL_ANSWERS} réponses."
+                        f"`poll.answers` must be a list of 1 to {MAX_POLL_ANSWERS} answers."
                     )
                 else:
                     for a_idx, ans in enumerate(answers):
                         if not isinstance(ans, dict):
-                            errors.append(f"`poll.answers[{a_idx}]` doit être un objet.")
+                            errors.append(f"`poll.answers[{a_idx}]` must be an object.")
                             continue
                         atext = ans.get("text")
                         if not isinstance(atext, str) or not atext.strip():
-                            errors.append(f"`poll.answers[{a_idx}].text` est requis et non vide.")
+                            errors.append(f"`poll.answers[{a_idx}].text` is required and non-empty.")
                         elif len(atext) > MAX_POLL_ANSWER_TEXT:
                             errors.append(
-                                f"`poll.answers[{a_idx}].text` dépasse la limite Discord ({len(atext)}/{MAX_POLL_ANSWER_TEXT} caractères)."
+                                f"`poll.answers[{a_idx}].text` exceeds Discord limit ({len(atext)}/{MAX_POLL_ANSWER_TEXT} chars)."
                             )
 
         components = data.get("components")
         if components is not None:
             if not isinstance(components, list):
-                errors.append("`components` doit être une liste.")
+                errors.append("`components` must be a list.")
             else:
                 _validate_classic_action_rows(
                     components, errors=errors, attachments_found=attachments_found
@@ -1036,7 +1036,7 @@ def validate_payload(
         has_files = bool(available_attachments)
         if not (has_content or has_embeds or has_poll or has_comps or has_files):
             errors.append(
-                "Le message est vide : définissez au moins `content`, `embeds`, `poll`, `components` ou joignez un fichier."
+                "Message is empty: provide at least `content`, `embeds`, `poll`, `components`, or attach a file."
             )
 
     else:  # mode == "v2"
@@ -1051,18 +1051,18 @@ def validate_payload(
         )
         if counters["components"] > MAX_V2_COMPONENTS:
             errors.append(
-                f"Le layout V2 dépasse la limite Discord de {MAX_V2_COMPONENTS} composants ({counters['components']}/{MAX_V2_COMPONENTS})."
+                f"V2 layout exceeds Discord limit of {MAX_V2_COMPONENTS} components ({counters['components']}/{MAX_V2_COMPONENTS})."
             )
         if counters["text_chars"] > MAX_V2_TEXT_TOTAL:
             errors.append(
-                f"Le total des blocs `text` en V2 dépasse la limite Discord ({counters['text_chars']}/{MAX_V2_TEXT_TOTAL} caractères)."
+                f"Total text across V2 `text` blocks exceeds Discord limit ({counters['text_chars']}/{MAX_V2_TEXT_TOTAL} chars)."
             )
 
     if available_attachments is not None and attachments_found:
         missing = sorted(attachments_found - available_attachments)
         if missing:
             errors.append(
-                "Pièce(s) jointe(s) référencée(s) par `attachment://` manquante(s) : "
+                "Missing attachment(s) referenced via `attachment://`: "
                 + ", ".join(f"`{name}`" for name in missing)
             )
 
@@ -1115,7 +1115,7 @@ async def _check_systemd_service(service_name: str, allowed_services: frozenset[
     """Safely check systemd unit status for whitelisted service names only."""
     if service_name not in allowed_services:
         logger.warning(
-            "Service '%s' ignoré car absent de ALLOWED_MONITORED_SERVICES.",
+            "Service '%s' ignored because it is not in ALLOWED_MONITORED_SERVICES.",
             service_name,
         )
         return "OFFLINE"
@@ -1310,20 +1310,20 @@ def build_poll_from_dict(spec: dict[str, Any]) -> discord.Poll:
 def build_poll_preview_embed(spec: dict[str, Any]) -> discord.Embed:
     """Build an informational preview embed representing a native Poll in ephemeral previews."""
     duration = int(spec.get("duration_hours", 24))
-    multiple = "Oui" if spec.get("multiple", False) else "Non"
+    multiple = "Yes" if spec.get("multiple", False) else "No"
     lines = []
     for idx, ans in enumerate(spec.get("answers", []), start=1):
         emoji = f"{ans['emoji']} " if ans.get("emoji") else ""
         lines.append(f"`{idx}.` {emoji}{ans['text']}")
 
     embed = discord.Embed(
-        title=f"📊 Aperçu du sondage : {spec['question']}",
-        description="\n".join(lines) or "*Aucune option*",
+        title=f"📊 Poll Preview: {spec['question']}",
+        description="\n".join(lines) or "*No options*",
         color=discord.Color.blurple(),
     )
-    embed.add_field(name="Durée", value=f"{duration} heure(s)", inline=True)
-    embed.add_field(name="Choix multiple", value=multiple, inline=True)
-    embed.set_footer(text="Discord interdit les sondages natifs en aperçu éphémère — le vrai sondage sera publié avec /embed send.")
+    embed.add_field(name="Duration", value=f"{duration} hour(s)", inline=True)
+    embed.add_field(name="Multiple Choice", value=multiple, inline=True)
+    embed.set_footer(text="Discord does not allow native polls in ephemeral previews — the live poll will be posted with /embed send.")
     return embed
 
 
