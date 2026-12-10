@@ -20,6 +20,7 @@ EXTENSIONS = (
     "cogs.gatekeeper",
     "cogs.osint",
     "cogs.moderation",
+    "cogs.embeds",
 )
 
 

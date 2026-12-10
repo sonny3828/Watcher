@@ -126,6 +126,65 @@ class Database:
 
             CREATE INDEX IF NOT EXISTS idx_profile_changes_user
                 ON profile_changes (user_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS interactive_messages (
+                message_id INTEGER PRIMARY KEY,
+                guild_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                webhook_id INTEGER,
+                mode TEXT NOT NULL DEFAULT 'classic',
+                raw_json TEXT NOT NULL,
+                components_json TEXT NOT NULL,
+                created_by INTEGER,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_interactive_channel
+                ON interactive_messages (channel_id);
+
+            CREATE TABLE IF NOT EXISTS embed_active_threads (
+                thread_id INTEGER PRIMARY KEY,
+                guild_id INTEGER NOT NULL,
+                source_message_id INTEGER NOT NULL,
+                component_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_embed_threads_lookup
+                ON embed_active_threads (source_message_id, component_id, user_id);
+
+            CREATE TABLE IF NOT EXISTS live_embeds (
+                message_id INTEGER PRIMARY KEY,
+                guild_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                webhook_id INTEGER,
+                raw_json TEXT NOT NULL,
+                interval_seconds INTEGER NOT NULL DEFAULT 120,
+                last_updated_at INTEGER NOT NULL DEFAULT 0,
+                created_by INTEGER,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS embed_templates (
+                name TEXT PRIMARY KEY,
+                json_data TEXT NOT NULL,
+                created_by INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS scheduled_embeds (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel_id INTEGER NOT NULL,
+                json_data TEXT NOT NULL,
+                send_at INTEGER NOT NULL,
+                created_by INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_scheduled_embeds_send_at
+                ON scheduled_embeds (send_at);
             """
         )
         await self._conn.commit()
@@ -292,6 +351,299 @@ class Database:
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
 
+    # ------------------------------------------------------------------
+    # Interactive embed messages
+    # ------------------------------------------------------------------
+
+    async def upsert_interactive_message(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        mode: str,
+        raw_json: dict[str, Any] | str,
+        components_json: dict[str, Any] | str,
+        created_by: int | None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        comp_str = (
+            components_json
+            if isinstance(components_json, str)
+            else json.dumps(components_json, ensure_ascii=False)
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO interactive_messages (
+                message_id, guild_id, channel_id, webhook_id, mode,
+                raw_json, components_json, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                mode = excluded.mode,
+                raw_json = excluded.raw_json,
+                components_json = excluded.components_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                mode,
+                raw_str,
+                comp_str,
+                created_by,
+                now,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_interactive_message(self, message_id: int) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_interactive_message(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Active interactive threads (anti-duplicate)
+    # ------------------------------------------------------------------
+
+    async def add_embed_active_thread(
+        self,
+        *,
+        thread_id: int,
+        guild_id: int,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO embed_active_threads (
+                thread_id, guild_id, source_message_id, component_id, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                source_message_id = excluded.source_message_id,
+                component_id = excluded.component_id,
+                user_id = excluded.user_id
+            """,
+            (thread_id, guild_id, source_message_id, component_id, user_id, _now_ts()),
+        )
+        await self.conn.commit()
+
+    async def get_embed_active_thread(
+        self,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM embed_active_threads
+            WHERE source_message_id = ? AND component_id = ? AND user_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (source_message_id, component_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_embed_active_thread(self, thread_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_active_threads WHERE thread_id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Live updating embeds
+    # ------------------------------------------------------------------
+
+    async def upsert_live_embed(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        raw_json: dict[str, Any] | str,
+        interval_seconds: int = 120,
+        last_updated_at: int | None = None,
+        created_by: int | None = None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        ts_updated = now if last_updated_at is None else last_updated_at
+        await self.conn.execute(
+            """
+            INSERT INTO live_embeds (
+                message_id, guild_id, channel_id, webhook_id,
+                raw_json, interval_seconds, last_updated_at, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                raw_json = excluded.raw_json,
+                interval_seconds = excluded.interval_seconds,
+                last_updated_at = excluded.last_updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                raw_str,
+                max(30, int(interval_seconds)),
+                ts_updated,
+                created_by,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_all_live_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM live_embeds ORDER BY created_at ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def touch_live_embed(self, message_id: int, updated_at: int | None = None) -> None:
+        ts = _now_ts() if updated_at is None else updated_at
+        await self.conn.execute(
+            "UPDATE live_embeds SET last_updated_at = ? WHERE message_id = ?",
+            (ts, message_id),
+        )
+        await self.conn.commit()
+
+    async def delete_live_embed(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM live_embeds WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Embed templates library
+    # ------------------------------------------------------------------
+
+    async def upsert_embed_template(
+        self,
+        name: str,
+        json_data: dict[str, Any] | str,
+        created_by: int,
+    ) -> str:
+        clean_name = name.strip().lower()
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO embed_templates (name, json_data, created_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                json_data = excluded.json_data,
+                created_by = excluded.created_by,
+                updated_at = excluded.updated_at
+            """,
+            (clean_name, data_str, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        return clean_name
+
+    async def get_embed_template(self, name: str) -> dict[str, Any] | None:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_embed_templates(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates ORDER BY name ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_embed_template(self, name: str) -> bool:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Scheduled embeds
+    # ------------------------------------------------------------------
+
+    async def add_scheduled_embed(
+        self,
+        channel_id: int,
+        json_data: dict[str, Any] | str,
+        send_at: int,
+        created_by: int,
+    ) -> int:
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO scheduled_embeds (channel_id, json_data, send_at, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (channel_id, data_str, send_at, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return int(cursor.lastrowid)
+
+    async def get_due_scheduled_embeds(self, now_ts: int | None = None) -> list[dict[str, Any]]:
+        ts = _now_ts() if now_ts is None else now_ts
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds WHERE send_at <= ? ORDER BY send_at ASC, id ASC",
+            (ts,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def list_scheduled_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds ORDER BY send_at ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_scheduled_embed(self, schedule_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM scheduled_embeds WHERE id = ?",
+            (schedule_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
     async def get_user_history_summary(self, user_id: int) -> dict[str, int]:
         cursor = await self.conn.execute(
             """
@@ -376,12 +728,598 @@ class Database:
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
 
+    # ------------------------------------------------------------------
+    # Interactive embed messages
+    # ------------------------------------------------------------------
+
+    async def upsert_interactive_message(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        mode: str,
+        raw_json: dict[str, Any] | str,
+        components_json: dict[str, Any] | str,
+        created_by: int | None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        comp_str = (
+            components_json
+            if isinstance(components_json, str)
+            else json.dumps(components_json, ensure_ascii=False)
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO interactive_messages (
+                message_id, guild_id, channel_id, webhook_id, mode,
+                raw_json, components_json, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                mode = excluded.mode,
+                raw_json = excluded.raw_json,
+                components_json = excluded.components_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                mode,
+                raw_str,
+                comp_str,
+                created_by,
+                now,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_interactive_message(self, message_id: int) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_interactive_message(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Active interactive threads (anti-duplicate)
+    # ------------------------------------------------------------------
+
+    async def add_embed_active_thread(
+        self,
+        *,
+        thread_id: int,
+        guild_id: int,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO embed_active_threads (
+                thread_id, guild_id, source_message_id, component_id, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                source_message_id = excluded.source_message_id,
+                component_id = excluded.component_id,
+                user_id = excluded.user_id
+            """,
+            (thread_id, guild_id, source_message_id, component_id, user_id, _now_ts()),
+        )
+        await self.conn.commit()
+
+    async def get_embed_active_thread(
+        self,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM embed_active_threads
+            WHERE source_message_id = ? AND component_id = ? AND user_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (source_message_id, component_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_embed_active_thread(self, thread_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_active_threads WHERE thread_id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Live updating embeds
+    # ------------------------------------------------------------------
+
+    async def upsert_live_embed(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        raw_json: dict[str, Any] | str,
+        interval_seconds: int = 120,
+        last_updated_at: int | None = None,
+        created_by: int | None = None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        ts_updated = now if last_updated_at is None else last_updated_at
+        await self.conn.execute(
+            """
+            INSERT INTO live_embeds (
+                message_id, guild_id, channel_id, webhook_id,
+                raw_json, interval_seconds, last_updated_at, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                raw_json = excluded.raw_json,
+                interval_seconds = excluded.interval_seconds,
+                last_updated_at = excluded.last_updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                raw_str,
+                max(30, int(interval_seconds)),
+                ts_updated,
+                created_by,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_all_live_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM live_embeds ORDER BY created_at ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def touch_live_embed(self, message_id: int, updated_at: int | None = None) -> None:
+        ts = _now_ts() if updated_at is None else updated_at
+        await self.conn.execute(
+            "UPDATE live_embeds SET last_updated_at = ? WHERE message_id = ?",
+            (ts, message_id),
+        )
+        await self.conn.commit()
+
+    async def delete_live_embed(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM live_embeds WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Embed templates library
+    # ------------------------------------------------------------------
+
+    async def upsert_embed_template(
+        self,
+        name: str,
+        json_data: dict[str, Any] | str,
+        created_by: int,
+    ) -> str:
+        clean_name = name.strip().lower()
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO embed_templates (name, json_data, created_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                json_data = excluded.json_data,
+                created_by = excluded.created_by,
+                updated_at = excluded.updated_at
+            """,
+            (clean_name, data_str, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        return clean_name
+
+    async def get_embed_template(self, name: str) -> dict[str, Any] | None:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_embed_templates(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates ORDER BY name ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_embed_template(self, name: str) -> bool:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Scheduled embeds
+    # ------------------------------------------------------------------
+
+    async def add_scheduled_embed(
+        self,
+        channel_id: int,
+        json_data: dict[str, Any] | str,
+        send_at: int,
+        created_by: int,
+    ) -> int:
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO scheduled_embeds (channel_id, json_data, send_at, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (channel_id, data_str, send_at, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return int(cursor.lastrowid)
+
+    async def get_due_scheduled_embeds(self, now_ts: int | None = None) -> list[dict[str, Any]]:
+        ts = _now_ts() if now_ts is None else now_ts
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds WHERE send_at <= ? ORDER BY send_at ASC, id ASC",
+            (ts,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def list_scheduled_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds ORDER BY send_at ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_scheduled_embed(self, schedule_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM scheduled_embeds WHERE id = ?",
+            (schedule_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
     async def get_active_temp_bans(self) -> list[dict[str, Any]]:
         cursor = await self.conn.execute(
             "SELECT * FROM temp_bans ORDER BY expires_at ASC"
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------------
+    # Interactive embed messages
+    # ------------------------------------------------------------------
+
+    async def upsert_interactive_message(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        mode: str,
+        raw_json: dict[str, Any] | str,
+        components_json: dict[str, Any] | str,
+        created_by: int | None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        comp_str = (
+            components_json
+            if isinstance(components_json, str)
+            else json.dumps(components_json, ensure_ascii=False)
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO interactive_messages (
+                message_id, guild_id, channel_id, webhook_id, mode,
+                raw_json, components_json, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                mode = excluded.mode,
+                raw_json = excluded.raw_json,
+                components_json = excluded.components_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                mode,
+                raw_str,
+                comp_str,
+                created_by,
+                now,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_interactive_message(self, message_id: int) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_interactive_message(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Active interactive threads (anti-duplicate)
+    # ------------------------------------------------------------------
+
+    async def add_embed_active_thread(
+        self,
+        *,
+        thread_id: int,
+        guild_id: int,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO embed_active_threads (
+                thread_id, guild_id, source_message_id, component_id, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                source_message_id = excluded.source_message_id,
+                component_id = excluded.component_id,
+                user_id = excluded.user_id
+            """,
+            (thread_id, guild_id, source_message_id, component_id, user_id, _now_ts()),
+        )
+        await self.conn.commit()
+
+    async def get_embed_active_thread(
+        self,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM embed_active_threads
+            WHERE source_message_id = ? AND component_id = ? AND user_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (source_message_id, component_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_embed_active_thread(self, thread_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_active_threads WHERE thread_id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Live updating embeds
+    # ------------------------------------------------------------------
+
+    async def upsert_live_embed(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        raw_json: dict[str, Any] | str,
+        interval_seconds: int = 120,
+        last_updated_at: int | None = None,
+        created_by: int | None = None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        ts_updated = now if last_updated_at is None else last_updated_at
+        await self.conn.execute(
+            """
+            INSERT INTO live_embeds (
+                message_id, guild_id, channel_id, webhook_id,
+                raw_json, interval_seconds, last_updated_at, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                raw_json = excluded.raw_json,
+                interval_seconds = excluded.interval_seconds,
+                last_updated_at = excluded.last_updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                raw_str,
+                max(30, int(interval_seconds)),
+                ts_updated,
+                created_by,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_all_live_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM live_embeds ORDER BY created_at ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def touch_live_embed(self, message_id: int, updated_at: int | None = None) -> None:
+        ts = _now_ts() if updated_at is None else updated_at
+        await self.conn.execute(
+            "UPDATE live_embeds SET last_updated_at = ? WHERE message_id = ?",
+            (ts, message_id),
+        )
+        await self.conn.commit()
+
+    async def delete_live_embed(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM live_embeds WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Embed templates library
+    # ------------------------------------------------------------------
+
+    async def upsert_embed_template(
+        self,
+        name: str,
+        json_data: dict[str, Any] | str,
+        created_by: int,
+    ) -> str:
+        clean_name = name.strip().lower()
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO embed_templates (name, json_data, created_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                json_data = excluded.json_data,
+                created_by = excluded.created_by,
+                updated_at = excluded.updated_at
+            """,
+            (clean_name, data_str, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        return clean_name
+
+    async def get_embed_template(self, name: str) -> dict[str, Any] | None:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_embed_templates(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates ORDER BY name ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_embed_template(self, name: str) -> bool:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Scheduled embeds
+    # ------------------------------------------------------------------
+
+    async def add_scheduled_embed(
+        self,
+        channel_id: int,
+        json_data: dict[str, Any] | str,
+        send_at: int,
+        created_by: int,
+    ) -> int:
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO scheduled_embeds (channel_id, json_data, send_at, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (channel_id, data_str, send_at, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return int(cursor.lastrowid)
+
+    async def get_due_scheduled_embeds(self, now_ts: int | None = None) -> list[dict[str, Any]]:
+        ts = _now_ts() if now_ts is None else now_ts
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds WHERE send_at <= ? ORDER BY send_at ASC, id ASC",
+            (ts,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def list_scheduled_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds ORDER BY send_at ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_scheduled_embed(self, schedule_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM scheduled_embeds WHERE id = ?",
+            (schedule_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
 
     async def remove_temp_ban(self, user_id: int) -> bool:
         cursor = await self.conn.execute(
@@ -443,6 +1381,299 @@ class Database:
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------------
+    # Interactive embed messages
+    # ------------------------------------------------------------------
+
+    async def upsert_interactive_message(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        mode: str,
+        raw_json: dict[str, Any] | str,
+        components_json: dict[str, Any] | str,
+        created_by: int | None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        comp_str = (
+            components_json
+            if isinstance(components_json, str)
+            else json.dumps(components_json, ensure_ascii=False)
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO interactive_messages (
+                message_id, guild_id, channel_id, webhook_id, mode,
+                raw_json, components_json, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                mode = excluded.mode,
+                raw_json = excluded.raw_json,
+                components_json = excluded.components_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                mode,
+                raw_str,
+                comp_str,
+                created_by,
+                now,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_interactive_message(self, message_id: int) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_interactive_message(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Active interactive threads (anti-duplicate)
+    # ------------------------------------------------------------------
+
+    async def add_embed_active_thread(
+        self,
+        *,
+        thread_id: int,
+        guild_id: int,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO embed_active_threads (
+                thread_id, guild_id, source_message_id, component_id, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                source_message_id = excluded.source_message_id,
+                component_id = excluded.component_id,
+                user_id = excluded.user_id
+            """,
+            (thread_id, guild_id, source_message_id, component_id, user_id, _now_ts()),
+        )
+        await self.conn.commit()
+
+    async def get_embed_active_thread(
+        self,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM embed_active_threads
+            WHERE source_message_id = ? AND component_id = ? AND user_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (source_message_id, component_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_embed_active_thread(self, thread_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_active_threads WHERE thread_id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Live updating embeds
+    # ------------------------------------------------------------------
+
+    async def upsert_live_embed(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        raw_json: dict[str, Any] | str,
+        interval_seconds: int = 120,
+        last_updated_at: int | None = None,
+        created_by: int | None = None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        ts_updated = now if last_updated_at is None else last_updated_at
+        await self.conn.execute(
+            """
+            INSERT INTO live_embeds (
+                message_id, guild_id, channel_id, webhook_id,
+                raw_json, interval_seconds, last_updated_at, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                raw_json = excluded.raw_json,
+                interval_seconds = excluded.interval_seconds,
+                last_updated_at = excluded.last_updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                raw_str,
+                max(30, int(interval_seconds)),
+                ts_updated,
+                created_by,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_all_live_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM live_embeds ORDER BY created_at ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def touch_live_embed(self, message_id: int, updated_at: int | None = None) -> None:
+        ts = _now_ts() if updated_at is None else updated_at
+        await self.conn.execute(
+            "UPDATE live_embeds SET last_updated_at = ? WHERE message_id = ?",
+            (ts, message_id),
+        )
+        await self.conn.commit()
+
+    async def delete_live_embed(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM live_embeds WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Embed templates library
+    # ------------------------------------------------------------------
+
+    async def upsert_embed_template(
+        self,
+        name: str,
+        json_data: dict[str, Any] | str,
+        created_by: int,
+    ) -> str:
+        clean_name = name.strip().lower()
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO embed_templates (name, json_data, created_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                json_data = excluded.json_data,
+                created_by = excluded.created_by,
+                updated_at = excluded.updated_at
+            """,
+            (clean_name, data_str, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        return clean_name
+
+    async def get_embed_template(self, name: str) -> dict[str, Any] | None:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_embed_templates(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates ORDER BY name ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_embed_template(self, name: str) -> bool:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Scheduled embeds
+    # ------------------------------------------------------------------
+
+    async def add_scheduled_embed(
+        self,
+        channel_id: int,
+        json_data: dict[str, Any] | str,
+        send_at: int,
+        created_by: int,
+    ) -> int:
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO scheduled_embeds (channel_id, json_data, send_at, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (channel_id, data_str, send_at, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return int(cursor.lastrowid)
+
+    async def get_due_scheduled_embeds(self, now_ts: int | None = None) -> list[dict[str, Any]]:
+        ts = _now_ts() if now_ts is None else now_ts
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds WHERE send_at <= ? ORDER BY send_at ASC, id ASC",
+            (ts,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def list_scheduled_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds ORDER BY send_at ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_scheduled_embed(self, schedule_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM scheduled_embeds WHERE id = ?",
+            (schedule_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
 
     async def find_similar_flagged_users(
         self,
@@ -558,6 +1789,299 @@ class Database:
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
 
+    # ------------------------------------------------------------------
+    # Interactive embed messages
+    # ------------------------------------------------------------------
+
+    async def upsert_interactive_message(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        mode: str,
+        raw_json: dict[str, Any] | str,
+        components_json: dict[str, Any] | str,
+        created_by: int | None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        comp_str = (
+            components_json
+            if isinstance(components_json, str)
+            else json.dumps(components_json, ensure_ascii=False)
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO interactive_messages (
+                message_id, guild_id, channel_id, webhook_id, mode,
+                raw_json, components_json, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                mode = excluded.mode,
+                raw_json = excluded.raw_json,
+                components_json = excluded.components_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                mode,
+                raw_str,
+                comp_str,
+                created_by,
+                now,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_interactive_message(self, message_id: int) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_interactive_message(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Active interactive threads (anti-duplicate)
+    # ------------------------------------------------------------------
+
+    async def add_embed_active_thread(
+        self,
+        *,
+        thread_id: int,
+        guild_id: int,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO embed_active_threads (
+                thread_id, guild_id, source_message_id, component_id, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                source_message_id = excluded.source_message_id,
+                component_id = excluded.component_id,
+                user_id = excluded.user_id
+            """,
+            (thread_id, guild_id, source_message_id, component_id, user_id, _now_ts()),
+        )
+        await self.conn.commit()
+
+    async def get_embed_active_thread(
+        self,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM embed_active_threads
+            WHERE source_message_id = ? AND component_id = ? AND user_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (source_message_id, component_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_embed_active_thread(self, thread_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_active_threads WHERE thread_id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Live updating embeds
+    # ------------------------------------------------------------------
+
+    async def upsert_live_embed(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        raw_json: dict[str, Any] | str,
+        interval_seconds: int = 120,
+        last_updated_at: int | None = None,
+        created_by: int | None = None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        ts_updated = now if last_updated_at is None else last_updated_at
+        await self.conn.execute(
+            """
+            INSERT INTO live_embeds (
+                message_id, guild_id, channel_id, webhook_id,
+                raw_json, interval_seconds, last_updated_at, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                raw_json = excluded.raw_json,
+                interval_seconds = excluded.interval_seconds,
+                last_updated_at = excluded.last_updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                raw_str,
+                max(30, int(interval_seconds)),
+                ts_updated,
+                created_by,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_all_live_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM live_embeds ORDER BY created_at ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def touch_live_embed(self, message_id: int, updated_at: int | None = None) -> None:
+        ts = _now_ts() if updated_at is None else updated_at
+        await self.conn.execute(
+            "UPDATE live_embeds SET last_updated_at = ? WHERE message_id = ?",
+            (ts, message_id),
+        )
+        await self.conn.commit()
+
+    async def delete_live_embed(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM live_embeds WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Embed templates library
+    # ------------------------------------------------------------------
+
+    async def upsert_embed_template(
+        self,
+        name: str,
+        json_data: dict[str, Any] | str,
+        created_by: int,
+    ) -> str:
+        clean_name = name.strip().lower()
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO embed_templates (name, json_data, created_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                json_data = excluded.json_data,
+                created_by = excluded.created_by,
+                updated_at = excluded.updated_at
+            """,
+            (clean_name, data_str, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        return clean_name
+
+    async def get_embed_template(self, name: str) -> dict[str, Any] | None:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_embed_templates(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates ORDER BY name ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_embed_template(self, name: str) -> bool:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Scheduled embeds
+    # ------------------------------------------------------------------
+
+    async def add_scheduled_embed(
+        self,
+        channel_id: int,
+        json_data: dict[str, Any] | str,
+        send_at: int,
+        created_by: int,
+    ) -> int:
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO scheduled_embeds (channel_id, json_data, send_at, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (channel_id, data_str, send_at, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return int(cursor.lastrowid)
+
+    async def get_due_scheduled_embeds(self, now_ts: int | None = None) -> list[dict[str, Any]]:
+        ts = _now_ts() if now_ts is None else now_ts
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds WHERE send_at <= ? ORDER BY send_at ASC, id ASC",
+            (ts,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def list_scheduled_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds ORDER BY send_at ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_scheduled_embed(self, schedule_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM scheduled_embeds WHERE id = ?",
+            (schedule_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
     async def match_watch_entries(
         self,
         *,
@@ -633,6 +2157,299 @@ class Database:
         return [dict(row) for row in rows]
 
     # ------------------------------------------------------------------
+    # Interactive embed messages
+    # ------------------------------------------------------------------
+
+    async def upsert_interactive_message(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        mode: str,
+        raw_json: dict[str, Any] | str,
+        components_json: dict[str, Any] | str,
+        created_by: int | None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        comp_str = (
+            components_json
+            if isinstance(components_json, str)
+            else json.dumps(components_json, ensure_ascii=False)
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO interactive_messages (
+                message_id, guild_id, channel_id, webhook_id, mode,
+                raw_json, components_json, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                mode = excluded.mode,
+                raw_json = excluded.raw_json,
+                components_json = excluded.components_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                mode,
+                raw_str,
+                comp_str,
+                created_by,
+                now,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_interactive_message(self, message_id: int) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_interactive_message(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Active interactive threads (anti-duplicate)
+    # ------------------------------------------------------------------
+
+    async def add_embed_active_thread(
+        self,
+        *,
+        thread_id: int,
+        guild_id: int,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO embed_active_threads (
+                thread_id, guild_id, source_message_id, component_id, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                source_message_id = excluded.source_message_id,
+                component_id = excluded.component_id,
+                user_id = excluded.user_id
+            """,
+            (thread_id, guild_id, source_message_id, component_id, user_id, _now_ts()),
+        )
+        await self.conn.commit()
+
+    async def get_embed_active_thread(
+        self,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM embed_active_threads
+            WHERE source_message_id = ? AND component_id = ? AND user_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (source_message_id, component_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_embed_active_thread(self, thread_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_active_threads WHERE thread_id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Live updating embeds
+    # ------------------------------------------------------------------
+
+    async def upsert_live_embed(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        raw_json: dict[str, Any] | str,
+        interval_seconds: int = 120,
+        last_updated_at: int | None = None,
+        created_by: int | None = None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        ts_updated = now if last_updated_at is None else last_updated_at
+        await self.conn.execute(
+            """
+            INSERT INTO live_embeds (
+                message_id, guild_id, channel_id, webhook_id,
+                raw_json, interval_seconds, last_updated_at, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                raw_json = excluded.raw_json,
+                interval_seconds = excluded.interval_seconds,
+                last_updated_at = excluded.last_updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                raw_str,
+                max(30, int(interval_seconds)),
+                ts_updated,
+                created_by,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_all_live_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM live_embeds ORDER BY created_at ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def touch_live_embed(self, message_id: int, updated_at: int | None = None) -> None:
+        ts = _now_ts() if updated_at is None else updated_at
+        await self.conn.execute(
+            "UPDATE live_embeds SET last_updated_at = ? WHERE message_id = ?",
+            (ts, message_id),
+        )
+        await self.conn.commit()
+
+    async def delete_live_embed(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM live_embeds WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Embed templates library
+    # ------------------------------------------------------------------
+
+    async def upsert_embed_template(
+        self,
+        name: str,
+        json_data: dict[str, Any] | str,
+        created_by: int,
+    ) -> str:
+        clean_name = name.strip().lower()
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO embed_templates (name, json_data, created_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                json_data = excluded.json_data,
+                created_by = excluded.created_by,
+                updated_at = excluded.updated_at
+            """,
+            (clean_name, data_str, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        return clean_name
+
+    async def get_embed_template(self, name: str) -> dict[str, Any] | None:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_embed_templates(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates ORDER BY name ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_embed_template(self, name: str) -> bool:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Scheduled embeds
+    # ------------------------------------------------------------------
+
+    async def add_scheduled_embed(
+        self,
+        channel_id: int,
+        json_data: dict[str, Any] | str,
+        send_at: int,
+        created_by: int,
+    ) -> int:
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO scheduled_embeds (channel_id, json_data, send_at, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (channel_id, data_str, send_at, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return int(cursor.lastrowid)
+
+    async def get_due_scheduled_embeds(self, now_ts: int | None = None) -> list[dict[str, Any]]:
+        ts = _now_ts() if now_ts is None else now_ts
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds WHERE send_at <= ? ORDER BY send_at ASC, id ASC",
+            (ts,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def list_scheduled_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds ORDER BY send_at ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_scheduled_embed(self, schedule_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM scheduled_embeds WHERE id = ?",
+            (schedule_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
     # Inviter audit
     # ------------------------------------------------------------------
 
@@ -674,3 +2491,296 @@ class Database:
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------------
+    # Interactive embed messages
+    # ------------------------------------------------------------------
+
+    async def upsert_interactive_message(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        mode: str,
+        raw_json: dict[str, Any] | str,
+        components_json: dict[str, Any] | str,
+        created_by: int | None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        comp_str = (
+            components_json
+            if isinstance(components_json, str)
+            else json.dumps(components_json, ensure_ascii=False)
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO interactive_messages (
+                message_id, guild_id, channel_id, webhook_id, mode,
+                raw_json, components_json, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                mode = excluded.mode,
+                raw_json = excluded.raw_json,
+                components_json = excluded.components_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                mode,
+                raw_str,
+                comp_str,
+                created_by,
+                now,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_interactive_message(self, message_id: int) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            "SELECT * FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_interactive_message(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM interactive_messages WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Active interactive threads (anti-duplicate)
+    # ------------------------------------------------------------------
+
+    async def add_embed_active_thread(
+        self,
+        *,
+        thread_id: int,
+        guild_id: int,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO embed_active_threads (
+                thread_id, guild_id, source_message_id, component_id, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                source_message_id = excluded.source_message_id,
+                component_id = excluded.component_id,
+                user_id = excluded.user_id
+            """,
+            (thread_id, guild_id, source_message_id, component_id, user_id, _now_ts()),
+        )
+        await self.conn.commit()
+
+    async def get_embed_active_thread(
+        self,
+        source_message_id: int,
+        component_id: str,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        cursor = await self.conn.execute(
+            """
+            SELECT * FROM embed_active_threads
+            WHERE source_message_id = ? AND component_id = ? AND user_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (source_message_id, component_id, user_id),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def delete_embed_active_thread(self, thread_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_active_threads WHERE thread_id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Live updating embeds
+    # ------------------------------------------------------------------
+
+    async def upsert_live_embed(
+        self,
+        *,
+        message_id: int,
+        guild_id: int,
+        channel_id: int,
+        webhook_id: int | None,
+        raw_json: dict[str, Any] | str,
+        interval_seconds: int = 120,
+        last_updated_at: int | None = None,
+        created_by: int | None = None,
+    ) -> None:
+        now = _now_ts()
+        raw_str = raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False)
+        ts_updated = now if last_updated_at is None else last_updated_at
+        await self.conn.execute(
+            """
+            INSERT INTO live_embeds (
+                message_id, guild_id, channel_id, webhook_id,
+                raw_json, interval_seconds, last_updated_at, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                channel_id = excluded.channel_id,
+                webhook_id = excluded.webhook_id,
+                raw_json = excluded.raw_json,
+                interval_seconds = excluded.interval_seconds,
+                last_updated_at = excluded.last_updated_at
+            """,
+            (
+                message_id,
+                guild_id,
+                channel_id,
+                webhook_id,
+                raw_str,
+                max(30, int(interval_seconds)),
+                ts_updated,
+                created_by,
+                now,
+            ),
+        )
+        await self.conn.commit()
+
+    async def get_all_live_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM live_embeds ORDER BY created_at ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def touch_live_embed(self, message_id: int, updated_at: int | None = None) -> None:
+        ts = _now_ts() if updated_at is None else updated_at
+        await self.conn.execute(
+            "UPDATE live_embeds SET last_updated_at = ? WHERE message_id = ?",
+            (ts, message_id),
+        )
+        await self.conn.commit()
+
+    async def delete_live_embed(self, message_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM live_embeds WHERE message_id = ?",
+            (message_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Embed templates library
+    # ------------------------------------------------------------------
+
+    async def upsert_embed_template(
+        self,
+        name: str,
+        json_data: dict[str, Any] | str,
+        created_by: int,
+    ) -> str:
+        clean_name = name.strip().lower()
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO embed_templates (name, json_data, created_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                json_data = excluded.json_data,
+                created_by = excluded.created_by,
+                updated_at = excluded.updated_at
+            """,
+            (clean_name, data_str, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        return clean_name
+
+    async def get_embed_template(self, name: str) -> dict[str, Any] | None:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_embed_templates(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM embed_templates ORDER BY name ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_embed_template(self, name: str) -> bool:
+        clean_name = name.strip().lower()
+        cursor = await self.conn.execute(
+            "DELETE FROM embed_templates WHERE name = ?",
+            (clean_name,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Scheduled embeds
+    # ------------------------------------------------------------------
+
+    async def add_scheduled_embed(
+        self,
+        channel_id: int,
+        json_data: dict[str, Any] | str,
+        send_at: int,
+        created_by: int,
+    ) -> int:
+        data_str = json_data if isinstance(json_data, str) else json.dumps(json_data, ensure_ascii=False)
+        cursor = await self.conn.execute(
+            """
+            INSERT INTO scheduled_embeds (channel_id, json_data, send_at, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (channel_id, data_str, send_at, created_by, _now_ts()),
+        )
+        await self.conn.commit()
+        assert cursor.lastrowid is not None
+        return int(cursor.lastrowid)
+
+    async def get_due_scheduled_embeds(self, now_ts: int | None = None) -> list[dict[str, Any]]:
+        ts = _now_ts() if now_ts is None else now_ts
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds WHERE send_at <= ? ORDER BY send_at ASC, id ASC",
+            (ts,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def list_scheduled_embeds(self) -> list[dict[str, Any]]:
+        cursor = await self.conn.execute(
+            "SELECT * FROM scheduled_embeds ORDER BY send_at ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def delete_scheduled_embed(self, schedule_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "DELETE FROM scheduled_embeds WHERE id = ?",
+            (schedule_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0

@@ -55,6 +55,13 @@ def _optional_int_set(name: str) -> frozenset[int]:
     return frozenset(ids)
 
 
+def _optional_str_set(name: str) -> frozenset[str]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return frozenset()
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
     """Validated bot configuration."""
@@ -67,6 +74,7 @@ class Config:
     admin_role_id: int | None
     admin_user_ids: frozenset[int]
     database_path: str
+    allowed_monitored_services: frozenset[str]
 
     @classmethod
     def from_env(cls) -> Config:
@@ -81,4 +89,5 @@ class Config:
             admin_role_id=_optional_int("ADMIN_ROLE_ID"),
             admin_user_ids=_optional_int_set("ADMIN_USER_IDS"),
             database_path=os.getenv("DATABASE_PATH", "watcher.db").strip() or "watcher.db",
+            allowed_monitored_services=_optional_str_set("ALLOWED_MONITORED_SERVICES"),
         )
